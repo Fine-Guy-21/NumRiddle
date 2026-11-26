@@ -40,6 +40,20 @@ void main() {
     expect(find.byType(LaunchSplashScreen), findsNothing);
   });
 
+  testWidgets('handles background and resume lifecycle events', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(const NumRiddleApp());
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('opens either mode directly from the Home menu', (tester) async {
     tester.view.physicalSize = const Size(420, 1000);
     tester.view.devicePixelRatio = 1;

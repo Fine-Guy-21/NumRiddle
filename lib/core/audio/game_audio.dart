@@ -25,6 +25,7 @@ class GameAudio {
   Future<Map<GameSound, AudioPool>>? _loading;
 
   bool _enabled = false;
+  bool _appActive = true;
   bool _unavailable = false;
   bool _musicPlaying = false;
   bool _musicUnavailable = false;
@@ -74,15 +75,21 @@ class GameAudio {
       }
       return;
     }
-    if (_unavailable) return;
+    if (!_appActive || _unavailable) return;
     try {
       final loading = _loading ??= _createPools();
       final pools = await loading;
-      if (!_enabled) return;
+      if (!_enabled || !_appActive) return;
       _pools = pools;
       if (_musicUnavailable || _musicPlaying) return;
       await _music.setReleaseMode(ReleaseMode.loop);
+      if (!_enabled || !_appActive) return;
       await _music.play(AssetSource(_musicAsset), volume: _musicVolume);
+      if (!_enabled || !_appActive) {
+        _musicPlaying = false;
+        await _music.stop();
+        return;
+      }
       _musicPlaying = true;
     } on MissingPluginException {
       _unavailable = true;
@@ -93,13 +100,27 @@ class GameAudio {
     }
   }
 
+  Future<void> setAppActive(bool active) async {
+    _appActive = active;
+    if (!active) {
+      _musicPlaying = false;
+      try {
+        await _music.stop();
+      } on Object {
+        // Backgrounding must remain safe if the audio plugin is unavailable.
+      }
+      return;
+    }
+    if (_enabled) await setEnabled(true);
+  }
+
   Future<void> play(GameSound sound) async {
-    if (!_enabled || _unavailable) return;
+    if (!_enabled || !_appActive || _unavailable) return;
     try {
       final pools = _pools.isEmpty
           ? await (_loading ??= _createPools())
           : _pools;
-      if (!_enabled || _unavailable) return;
+      if (!_enabled || !_appActive || _unavailable) return;
       final pool = pools[sound];
       if (pool == null) return;
       await pool.start(volume: sound == GameSound.win ? .6 : .32);

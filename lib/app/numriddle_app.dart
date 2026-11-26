@@ -70,7 +70,7 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   static const _recordsKey = 'numriddle.game_records.v1';
 
   int _tab = 0;
@@ -82,8 +82,14 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _recordsLoaded = _loadRecords();
     unawaited(_audio.setEnabled(widget.sound));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    unawaited(_audio.setAppActive(state == AppLifecycleState.resumed));
   }
 
   @override
@@ -96,6 +102,7 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_audio.dispose());
     super.dispose();
   }
