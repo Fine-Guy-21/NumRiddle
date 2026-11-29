@@ -110,6 +110,59 @@ void main() {
     expect(find.byType(HomeScreen), findsOneWidget);
   });
 
+  testWidgets('loads and saves theme, sound, and haptics locally', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'numriddle.auth.entry_choice.v1': 'guest',
+      'numriddle.settings.theme_mode.v1': 'dark',
+      'numriddle.settings.sound.v1': false,
+      'numriddle.settings.haptics.v1': false,
+    });
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const ProviderScope(child: NumRiddleApp()));
+    await tester.pump(const Duration(milliseconds: 2800));
+    await tester.tap(find.text('Settings').last);
+    await tester.pump();
+
+    var app = tester.widget<MaterialApp>(find.byType(MaterialApp).first);
+    expect(app.themeMode, ThemeMode.dark);
+    var switches = find.byType(Switch);
+    expect(tester.widgetList<Switch>(switches).map((item) => item.value), [
+      false,
+      false,
+    ]);
+
+    await tester.tap(find.text('Light'));
+    await tester.tap(switches.first);
+    await tester.tap(switches.last);
+    await tester.pump();
+    await tester.pump();
+
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getString('numriddle.settings.theme_mode.v1'), 'light');
+    expect(preferences.getBool('numriddle.settings.sound.v1'), isTrue);
+    expect(preferences.getBool('numriddle.settings.haptics.v1'), isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const ProviderScope(child: NumRiddleApp()));
+    await tester.pump(const Duration(milliseconds: 2800));
+    await tester.tap(find.text('Settings').last);
+    await tester.pump();
+
+    app = tester.widget<MaterialApp>(find.byType(MaterialApp).first);
+    expect(app.themeMode, ThemeMode.light);
+    switches = find.byType(Switch);
+    expect(tester.widgetList<Switch>(switches).map((item) => item.value), [
+      true,
+      true,
+    ]);
+  });
+
   testWidgets('Facebook entry only reports that it is coming soon', (
     tester,
   ) async {
@@ -175,6 +228,37 @@ void main() {
       ),
       'PuzzleFox',
     );
+  });
+
+  testWidgets('Profile confirms before calling save-and-logout', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    var logoutCalls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildNumRiddleTheme(Brightness.light),
+        home: Scaffold(
+          body: ProfileScreen(
+            records: const [],
+            onLogout: () async => logoutCalls++,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Log out'), findsOneWidget);
+    await tester.tap(find.text('Log out'));
+    await tester.pump();
+    expect(find.text('Save and log out?'), findsOneWidget);
+    expect(logoutCalls, 0);
+
+    await tester.tap(find.text('Save & log out'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(logoutCalls, 1);
   });
 
   testWidgets('handles background and resume lifecycle events', (tester) async {

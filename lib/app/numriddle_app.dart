@@ -34,9 +34,58 @@ class NumRiddleApp extends StatefulWidget {
 }
 
 class _NumRiddleAppState extends State<NumRiddleApp> {
+  static const _themeModeKey = 'numriddle.settings.theme_mode.v1';
+  static const _soundKey = 'numriddle.settings.sound.v1';
+  static const _hapticsKey = 'numriddle.settings.haptics.v1';
+
   ThemeMode _themeMode = ThemeMode.light;
   bool _sound = true;
   bool _haptics = true;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadSettings());
+  }
+
+  Future<void> _loadSettings() async {
+    final preferences = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _themeMode = preferences.getString(_themeModeKey) == 'dark'
+          ? ThemeMode.dark
+          : ThemeMode.light;
+      _sound = preferences.getBool(_soundKey) ?? true;
+      _haptics = preferences.getBool(_hapticsKey) ?? true;
+    });
+  }
+
+  void _setTheme(ThemeMode value) {
+    setState(() => _themeMode = value);
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (preferences) => preferences.setString(_themeModeKey, value.name),
+      ),
+    );
+  }
+
+  void _setSound(bool value) {
+    setState(() => _sound = value);
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (preferences) => preferences.setBool(_soundKey, value),
+      ),
+    );
+  }
+
+  void _setHaptics(bool value) {
+    setState(() => _haptics = value);
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (preferences) => preferences.setBool(_hapticsKey, value),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -49,9 +98,9 @@ class _NumRiddleAppState extends State<NumRiddleApp> {
       themeMode: _themeMode,
       sound: _sound,
       haptics: _haptics,
-      onTheme: (value) => setState(() => _themeMode = value),
-      onSound: (value) => setState(() => _sound = value),
-      onHaptics: (value) => setState(() => _haptics = value),
+      onTheme: _setTheme,
+      onSound: _setSound,
+      onHaptics: _setHaptics,
     ),
   );
 }
@@ -201,6 +250,39 @@ class _AppShellState extends ConsumerState<AppShell>
       jsonEncode(_records.map((record) => record.toJson()).toList()),
     );
     if (_accountMode) unawaited(_syncGameRecords());
+  }
+
+  Future<void> _logout() async {
+    await _recordsLoaded;
+    final api = _multiplayerApi;
+    if (_records.isNotEmpty) {
+      await api.pushGameRecords(
+        _records.map((record) => record.toJson()).toList(growable: false),
+      );
+    }
+    await api.logout();
+
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(_entryChoiceKey, 'guest');
+    await preferences.setBool(_googleLinkedKey, false);
+    await preferences.remove(_googlePictureUrlKey);
+    if (!mounted) return;
+    setState(() {
+      _accountMode = false;
+      _accountVerified = false;
+      _connectedProviders = {};
+      _avatarUrl = null;
+      _tab = 0;
+    });
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text(
+            'History saved. You are signed out; local rounds remain on this device.',
+          ),
+        ),
+      );
   }
 
   Future<void> _dismissSplash() async {
@@ -677,6 +759,7 @@ class _AppShellState extends ConsumerState<AppShell>
         records: _records,
         api: _accountMode ? _multiplayerApi : null,
         fallbackAvatarUrl: _avatarUrl,
+        onLogout: _accountMode ? _logout : null,
       ),
     ];
     return Scaffold(

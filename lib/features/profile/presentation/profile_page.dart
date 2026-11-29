@@ -26,12 +26,14 @@ class ProfileScreen extends StatefulWidget {
     required this.records,
     this.api,
     this.fallbackAvatarUrl,
+    this.onLogout,
     super.key,
   });
 
   final List<GameRecord> records;
   final MultiplayerApi? api;
   final String? fallbackAvatarUrl;
+  final Future<void> Function()? onLogout;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -177,6 +179,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _confirmLogout() async {
+    final shouldLogout = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Save and log out?'),
+        content: const Text(
+          'Your rounds will be saved to your account first. Local history will stay on this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(context, true),
+            icon: const Icon(Icons.logout_rounded),
+            label: const Text('Save & log out'),
+          ),
+        ],
+      ),
+    );
+    if (shouldLogout != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onLogout?.call();
+    } on Object catch (error) {
+      if (mounted) showFailureSnackBar(context, error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   // ------------------------------------------------------------------ UI
   @override
   Widget build(BuildContext context) {
@@ -286,7 +320,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               )
             else
-              ...ordered.take(12).map(_RecentRound.new),
+              ...ordered.take(5).map(_RecentRound.new),
+            if (widget.onLogout != null) ...[
+              const SizedBox(height: 26),
+              _LogoutButton(
+                onPressed: (_loading || _busy) ? null : _confirmLogout,
+              ),
+            ],
           ],
         ),
       ],
@@ -462,6 +502,117 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       ),
       child: SizedBox.square(dimension: 112, child: ClipOval(child: image)),
+    );
+  }
+}
+
+class _LogoutButton extends StatefulWidget {
+  const _LogoutButton({required this.onPressed});
+  final VoidCallback? onPressed;
+
+  @override
+  State<_LogoutButton> createState() => _LogoutButtonState();
+}
+
+class _LogoutButtonState extends State<_LogoutButton> {
+  bool _pressed = false;
+
+  void _set(bool value) {
+    if (_pressed != value) setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final enabled = widget.onPressed != null;
+    final fill = dark ? const Color(0xFF3A2321) : const Color(0xFFFFEDE9);
+    final edge = dark ? const Color(0xFF6A3631) : const Color(0xFFF4BDB5);
+    final label = dark ? const Color(0xFFFFB4AB) : const Color(0xFFB3392F);
+    final sub = dark ? const Color(0xFFD9A39D) : const Color(0xFF9A5A53);
+    final depth = _pressed ? 0.0 : 4.0;
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: 'Log out. Saves your rounds first.',
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: enabled ? (_) => _set(true) : null,
+        onTapUp: enabled ? (_) => _set(false) : null,
+        onTapCancel: () => _set(false),
+        onTap: widget.onPressed,
+        child: Opacity(
+          opacity: enabled ? 1 : .5,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 90),
+              curve: Curves.easeOut,
+              transform: Matrix4.translationValues(0, 4 - depth, 0),
+              padding: const EdgeInsets.fromLTRB(12, 12, 16, 12),
+              decoration: BoxDecoration(
+                color: fill,
+                border: Border.all(color: edge, width: 2),
+                borderRadius: BorderRadius.circular(23),
+                boxShadow: [BoxShadow(color: edge, offset: Offset(0, depth))],
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: _loss,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0xFFB23A30),
+                          offset: Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: Transform.rotate(
+                      angle: -.06,
+                      child: const Icon(
+                        Icons.logout_rounded,
+                        color: Colors.white,
+                        size: 26,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Log out',
+                          style: GoogleFonts.fredoka(
+                            color: label,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            height: 1.1,
+                          ),
+                        ),
+                        Text(
+                          'Your rounds are saved first',
+                          style: GoogleFonts.nunito(
+                            color: sub,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, color: label, size: 28),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

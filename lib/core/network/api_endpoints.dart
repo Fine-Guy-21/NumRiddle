@@ -1,6 +1,7 @@
 abstract final class ApiEndpoints {
   static const guestSession = '/api/v1/auth/guest';
   static const refreshSession = '/api/v1/auth/refresh';
+  static const logoutSession = '/api/v1/auth/logout';
   static const linkIdentity = '/api/v1/auth/link';
   static const providerSession = '/api/v1/auth/provider';
   static const profile = '/api/v1/me';

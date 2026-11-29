@@ -150,7 +150,15 @@ class MultiplayerApi {
     }, allowGuestCreation: false);
   }
 
-  Future<void> clearCurrentSession() => _clearSession();
+  Future<void> logout() async {
+    await _authorized((token) async {
+      await _dio.post<void>(
+        ApiEndpoints.logoutSession,
+        options: _authOptions(token),
+      );
+    }, allowGuestCreation: false);
+    await _clearSession();
+  }
 
   Future<Map<String, String?>> captureSession() async => {
     for (final key in [
