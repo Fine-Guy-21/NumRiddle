@@ -38,7 +38,7 @@ abstract final class GuessEngine {
     return GuessFeedback(
       marks: marks,
       exact: 'X'.allMatches(marks).length,
-      present: marks.split('').where((mark) => mark != '-').length,
+      present: 'O'.allMatches(marks).length,
     );
   }
 

@@ -50,6 +50,11 @@ dependencies:
   connectivity_plus: ^7.3.2
   google_fonts: ^9.0.0
   audioplayers: ^6.8.1
+  google_sign_in: ^7.2.0
+  flutter_facebook_auth: ^7.3.3
+  image_picker: ^1.2.4
+  flutter_dotenv: ^6.0.2
+  cached_network_image: ^4.0.7
 
 dev_dependencies:
   flutter_test:
@@ -75,9 +80,12 @@ flutter:
   uses-material-design: true
 
   assets:
+    - .env
     - assets/audios/
     - assets/mascot/
     - assets/logo/numriddle-icon-1024.png
+    - assets/icons/facebook_f.png
+    - assets/icons/google_g.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

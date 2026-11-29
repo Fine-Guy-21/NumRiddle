@@ -155,8 +155,8 @@ class _GameScreenState extends State<GameScreen> {
                 widget.mode == FeedbackMode.logicGuess
                     ? 'Choose four different digits from 1 to 9, then check your guess. '
                           'You have 10 attempts. The green count is digits in the correct '
-                          'position. The orange count is all digits in the code, including '
-                          'green ones.'
+                          'position. The orange count is digits in the code but in the '
+                          'wrong position.'
                     : 'Choose four different digits from 1 to 9, then check your guess. '
                           'You have 8 attempts. A solid green tile means the digit is in '
                           'the correct position. A solid orange tile means it is in the '

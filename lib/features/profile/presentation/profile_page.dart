@@ -1,6 +1,14 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:numriddle/app/theme/numriddle_widgets.dart';
+import 'package:numriddle/core/widgets/failure_snackbar.dart';
+import 'package:numriddle/features/multiplayer/data/multiplayer_api.dart';
 import 'package:numriddle/shared/domain/feedback_mode.dart';
 import 'package:numriddle/shared/domain/game_record.dart';
 
@@ -13,13 +21,167 @@ const _orange = Color(0xFFEF7045);
 const _gold = Color(0xFFF5B521);
 const _edge = Color(0xFFE5DDC9);
 
-class StatisticsScreen extends StatelessWidget {
-  const StatisticsScreen({required this.records, super.key});
-  final List<GameRecord> records;
+class ProfileScreen extends StatefulWidget {
+  const ProfileScreen({
+    required this.records,
+    this.api,
+    this.fallbackAvatarUrl,
+    super.key,
+  });
 
+  final List<GameRecord> records;
+  final MultiplayerApi? api;
+  final String? fallbackAvatarUrl;
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  static const _displayNameKey = 'numriddle.profile.display_name.v1';
+  static const _avatarBytesKey = 'numriddle.profile.avatar_bytes.v1';
+  final _nameController = TextEditingController();
+  final _picker = ImagePicker();
+  Map<String, dynamic>? _profile;
+  Uint8List? _avatarBytes;
+  bool _loading = true;
+  bool _editing = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadProfile());
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(ProfileScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.api != widget.api) {
+      _avatarBytes = null;
+      _loading = true;
+      unawaited(_loadProfile());
+    }
+  }
+
+  Future<void> _loadProfile() async {
+    try {
+      final Map<String, dynamic> profile;
+      if (widget.api case final api?) {
+        profile = await api.getProfile();
+      } else {
+        final preferences = await SharedPreferences.getInstance();
+        final savedAvatar = preferences.getString(_avatarBytesKey);
+        if (savedAvatar != null) {
+          try {
+            _avatarBytes = base64Decode(savedAvatar);
+          } on FormatException {
+            await preferences.remove(_avatarBytesKey);
+          }
+        }
+        profile = {
+          'displayName': preferences.getString(_displayNameKey),
+          'identities': const <Object>[],
+        };
+      }
+      if (!mounted) return;
+      setState(() {
+        _profile = profile;
+        _nameController.text = profile['displayName'] as String? ?? '';
+        _loading = false;
+      });
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() => _loading = false);
+        showFailureSnackBar(context, error);
+      }
+    }
+  }
+
+  Future<void> _saveProfile() async {
+    final name = _nameController.text.trim();
+    if (name.isEmpty || name.length > 32) {
+      showMessageSnackBar(context, 'Use a name between 1 and 32 characters.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final Map<String, dynamic> profile;
+      if (widget.api case final api?) {
+        profile = await api.updateProfile(name);
+      } else {
+        final preferences = await SharedPreferences.getInstance();
+        await preferences.setString(_displayNameKey, name);
+        profile = {...?_profile, 'displayName': name};
+      }
+      if (!mounted) return;
+      setState(() {
+        _profile = profile;
+        _editing = false;
+      });
+    } on Object catch (error) {
+      if (mounted) showFailureSnackBar(context, error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _pickAvatar() async {
+    final image = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 768,
+      maxHeight: 768,
+      imageQuality: 82,
+    );
+    if (image == null || !mounted) return;
+    final extension = image.name.split('.').last.toLowerCase();
+    final contentType =
+        image.mimeType ??
+        switch (extension) {
+          'jpg' || 'jpeg' => 'image/jpeg',
+          'png' => 'image/png',
+          'webp' => 'image/webp',
+          _ => null,
+        };
+    if (contentType == null ||
+        !const {
+          'image/jpeg',
+          'image/png',
+          'image/webp',
+        }.contains(contentType)) {
+      showMessageSnackBar(context, 'Choose a JPEG, PNG, or WebP image.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final bytes = await image.readAsBytes();
+      if (widget.api case final api?) {
+        await api.uploadAvatar(bytes, contentType);
+        final profile = await api.getProfile();
+        if (mounted) setState(() => _profile = profile);
+      } else {
+        final preferences = await SharedPreferences.getInstance();
+        await preferences.setString(_avatarBytesKey, base64Encode(bytes));
+        if (mounted) setState(() => _avatarBytes = bytes);
+      }
+    } on Object catch (error) {
+      if (mounted) showFailureSnackBar(context, error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // ------------------------------------------------------------------ UI
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final records = widget.records;
     final ordered = _ordered(records);
     final wins = records.where((record) => record.won).length;
     final losses = records.length - wins;
@@ -44,27 +206,10 @@ class StatisticsScreen extends StatelessWidget {
         ListView(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 30),
           children: [
-            Text('YOUR RUNS', style: _eyebrow(_logic)),
-            const SizedBox(height: 7),
-            Text(
-              'Your stats',
-              style: GoogleFonts.fredoka(
-                fontSize: 40,
-                height: 1.05,
-                fontWeight: FontWeight.w700,
-                color: colors.onSurface,
-              ),
-            ),
-            const SizedBox(height: 5),
-            Text(
-              'Round totals for all time',
-              style: GoogleFonts.nunito(
-                color: colors.onSurfaceVariant,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 16),
+            _profileHeader(context),
+            const SizedBox(height: 24),
+            Text('YOUR STATS', style: _eyebrow(_logic)),
+            const SizedBox(height: 10),
             _StatsHero(
               rate: rate,
               wins: wins,
@@ -145,6 +290,178 @@ class StatisticsScreen extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+
+  // ------------------------------------------------------ profile header
+  Widget _profileHeader(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final profile = _profile;
+    final avatarUrl =
+        profile?['avatarUrl'] as String? ?? widget.fallbackAvatarUrl;
+    final displayName = profile?['displayName'] as String?;
+    final shownName = displayName?.isNotEmpty == true
+        ? displayName!
+        : 'NumRiddle player';
+    final locked = _loading || _busy;
+
+    return Column(
+      children: [
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            _avatar(avatarUrl, colors),
+            if (_busy)
+              const SizedBox.square(
+                dimension: 120,
+                child: CircularProgressIndicator(strokeWidth: 4),
+              ),
+            Positioned(
+              right: 0,
+              bottom: 2,
+              child: _cameraBadge(colors, locked),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (_editing)
+          Row(
+            children: [
+              const SizedBox(width: 6),
+              Expanded(
+                child: TextField(
+                  controller: _nameController,
+                  maxLength: 32,
+                  autofocus: true,
+                  textAlign: TextAlign.center,
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _saveProfile(),
+                  decoration: const InputDecoration(
+                    hintText: 'Display name',
+                    counterText: '',
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton.filled(
+                tooltip: 'Save name',
+                onPressed: _busy ? null : _saveProfile,
+                icon: const Icon(Icons.check_rounded),
+              ),
+              IconButton(
+                tooltip: 'Cancel',
+                onPressed: _busy
+                    ? null
+                    : () => setState(() {
+                        _editing = false;
+                        _nameController.text = displayName ?? '';
+                      }),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ],
+          )
+        else
+          Opacity(
+            opacity: _loading ? .4 : 1,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    shownName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.fredoka(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w700,
+                      color: colors.onSurface,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Edit name',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: locked
+                      ? null
+                      : () => setState(() => _editing = true),
+                  icon: const Icon(Icons.edit_rounded, size: 20),
+                ),
+              ],
+            ),
+          ),
+        Text(
+          'Codebreaker',
+          style: GoogleFonts.nunito(
+            color: colors.onSurfaceVariant,
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _cameraBadge(ColorScheme colors, bool disabled) => Semantics(
+    button: true,
+    enabled: !disabled,
+    label: 'Change profile photo',
+    excludeSemantics: true,
+    child: GestureDetector(
+      onTap: disabled ? null : _pickAvatar,
+      child: Opacity(
+        opacity: disabled ? .5 : 1,
+        child: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: const LinearGradient(
+              colors: [Color(0xFFED713E), Color(0xFFFFB15C)],
+            ),
+            border: Border.all(color: colors.surface, width: 3),
+            boxShadow: const [
+              BoxShadow(color: Color(0xFFA9471F), offset: Offset(0, 3)),
+            ],
+          ),
+          child: const Icon(Icons.camera_alt_rounded, size: 19, color: _ink),
+        ),
+      ),
+    ),
+  );
+
+  Widget _avatar(String? url, ColorScheme colors) {
+    // No photo yet: show the mascot instead of a grey person icon.
+    final fallback = ColoredBox(
+      color: colors.primaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Image.asset('assets/mascot/mascot_wave.png'),
+      ),
+    );
+    final Widget image = _avatarBytes != null
+        ? Image.memory(_avatarBytes!, fit: BoxFit.cover)
+        : url == null
+        ? fallback
+        : Image.network(
+            url,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => fallback,
+          );
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [_orange, Color(0xFFFFB15C)],
+        ),
+      ),
+      child: SizedBox.square(dimension: 112, child: ClipOval(child: image)),
     );
   }
 }

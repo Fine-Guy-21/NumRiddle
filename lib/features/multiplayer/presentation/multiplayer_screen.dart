@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:numriddle/shared/domain/feedback_mode.dart';
+import 'package:numriddle/features/multiplayer/domain/repositories/match_repository.dart';
+import 'package:numriddle/features/multiplayer/presentation/duel_screen.dart';
+import 'package:numriddle/core/widgets/failure_snackbar.dart';
 
 class MultiplayerScreen extends StatefulWidget {
-  const MultiplayerScreen({required this.mode, super.key});
+  const MultiplayerScreen({required this.repository, super.key});
 
-  final FeedbackMode mode;
+  final MatchRepository repository;
 
   @override
   State<MultiplayerScreen> createState() => _MultiplayerScreenState();
@@ -13,7 +15,7 @@ class MultiplayerScreen extends StatefulWidget {
 
 class _MultiplayerScreenState extends State<MultiplayerScreen> {
   final _roomCode = TextEditingController();
-  bool _privateRoom = false;
+  bool _loading = false;
 
   @override
   void dispose() {
@@ -21,17 +23,60 @@ class _MultiplayerScreenState extends State<MultiplayerScreen> {
     super.dispose();
   }
 
-  void _offlineNotice() => ScaffoldMessenger.of(context).showSnackBar(
-    const SnackBar(
-      content: Text('Multiplayer needs a game server connection.'),
-    ),
-  );
+  Future<void> _createRoom() async {
+    await _run(() async {
+      final result = await widget.repository.createRoom();
+      await _openMatch(
+        matchId: result.matchId,
+        seat: 0,
+        roomCode: result.roomCode,
+      );
+    });
+  }
+
+  Future<void> _joinRoom() async {
+    await _run(() async {
+      final matchId = await widget.repository.joinRoom(_roomCode.text);
+      await _openMatch(matchId: matchId, seat: 1);
+    });
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() {
+      _loading = true;
+    });
+    try {
+      await action();
+    } on Object catch (error) {
+      if (mounted) showFailureSnackBar(context, error);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openMatch({
+    required String matchId,
+    required int seat,
+    String? roomCode,
+  }) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DuelScreen(
+          repository: widget.repository,
+          matchId: matchId,
+          seat: seat,
+          roomCode: roomCode,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Code duel')),
+      appBar: AppBar(title: const Text('Logic Guess duel')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 540),
@@ -47,27 +92,9 @@ class _MultiplayerScreenState extends State<MultiplayerScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF593C2E),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        'SERVER OFFLINE',
-                        style: GoogleFonts.nunito(
-                          color: const Color(0xFFFFBE83),
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
                     const SizedBox(height: 17),
                     Text(
-                      'Out-think\neach other.',
+                      'Set a code.\nCrack theirs.',
                       style: GoogleFonts.fredoka(
                         fontSize: 40,
                         height: 0.98,
@@ -76,38 +103,25 @@ class _MultiplayerScreenState extends State<MultiplayerScreen> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      '${widget.mode.label} clues. Set a secret code for your opponent, then race to crack theirs first.',
-                      style: TextStyle(color: Color(0xFFB4B8B2), height: 1.45),
+                      'Each player chooses a secret 4-digit code for the other. Take turns guessing; the first to solve wins.',
+                      style: const TextStyle(
+                        color: Color(0xFFB4B8B2),
+                        height: 1.45,
+                      ),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 24),
-              Text('HOST A ROOM', style: _eyebrow(colors.onSurfaceVariant)),
-              const SizedBox(height: 9),
-              Container(
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: colors.outlineVariant),
-                ),
-                child: SwitchListTile(
-                  value: _privateRoom,
-                  onChanged: (value) => setState(() => _privateRoom = value),
-                  secondary: const Icon(Icons.visibility_outlined),
-                  title: const Text('Private room'),
-                  subtitle: Text(
-                    _privateRoom
-                        ? 'Invite by room code'
-                        : 'Visible in open rooms',
-                  ),
-                ),
+              Text(
+                'CREATE A PRIVATE ROOM',
+                style: _eyebrow(colors.onSurfaceVariant),
               ),
-              const SizedBox(height: 11),
+              const SizedBox(height: 9),
               FilledButton.icon(
-                onPressed: _offlineNotice,
+                onPressed: _loading ? null : _createRoom,
                 icon: const Icon(Icons.add_rounded),
-                label: const Text('Create room'),
+                label: const Text('Create invite room'),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(52),
                   backgroundColor: const Color(0xFFED713E),
@@ -132,7 +146,7 @@ class _MultiplayerScreenState extends State<MultiplayerScreen> {
                 ),
                 onChanged: (value) {
                   final normalized = value.toUpperCase().replaceAll(
-                    RegExp('[^A-Z0-9]'),
+                    RegExp('[^A-HJ-NP-Z2-9]'),
                     '',
                   );
                   if (normalized != value) {
@@ -148,33 +162,19 @@ class _MultiplayerScreenState extends State<MultiplayerScreen> {
               ),
               const SizedBox(height: 10),
               OutlinedButton.icon(
-                onPressed: _roomCode.text.length == 6 ? _offlineNotice : null,
+                onPressed: !_loading && _roomCode.text.length == 6
+                    ? _joinRoom
+                    : null,
                 icon: const Icon(Icons.login_rounded),
                 label: const Text('Join with code'),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(50),
                 ),
               ),
-              const SizedBox(height: 23),
-              Row(
-                children: [
-                  Icon(
-                    Icons.info_outline_rounded,
-                    size: 18,
-                    color: colors.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Room creation and live matches need a multiplayer server. This screen is ready for that connection.',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                        height: 1.45,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              if (_loading) ...[
+                const SizedBox(height: 16),
+                const Center(child: CircularProgressIndicator()),
+              ],
             ],
           ),
         ),

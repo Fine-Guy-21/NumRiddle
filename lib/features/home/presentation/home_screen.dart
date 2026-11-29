@@ -7,12 +7,18 @@ class HomeScreen extends StatelessWidget {
   const HomeScreen({
     required this.onStart,
     required this.onRules,
+    required this.onMultiplayer,
+    required this.onProfile,
+    this.avatarUrl,
     this.onButtonTapDown,
     super.key,
   });
 
   final ValueChanged<FeedbackMode> onStart;
   final VoidCallback onRules;
+  final VoidCallback onMultiplayer;
+  final VoidCallback onProfile;
+  final String? avatarUrl;
   final VoidCallback? onButtonTapDown;
 
   @override
@@ -57,15 +63,42 @@ class HomeScreen extends StatelessWidget {
                     ),
                   ),
                 ),
-                NrButton(
-                  label: '',
-                  semanticLabel: 'How to play',
-                  icon: Icons.help_outline_rounded,
-                  variant: NrButtonVariant.secondary,
-                  expand: false,
-                  height: 50,
-                  onTapDown: onButtonTapDown,
-                  onPressed: onRules,
+                Listener(
+                  onPointerDown: (_) => onButtonTapDown?.call(),
+                  child: IconButton(
+                    tooltip: 'Open profile',
+                    onPressed: onProfile,
+                    style: IconButton.styleFrom(
+                      padding: EdgeInsets.zero,
+
+                      fixedSize: const Size.square(50),
+                      backgroundColor: colors.primaryContainer,
+                      shape: const CircleBorder(),
+                    ),
+                    icon: CircleAvatar(
+                      radius: 21,
+                      backgroundColor: colors.primaryContainer,
+                      child: avatarUrl == null
+                          ? Icon(
+                              Icons.person_rounded,
+                              color: colors.onPrimaryContainer,
+                            )
+                          : ClipOval(
+                              child: Image.network(
+                                avatarUrl!,
+                                width: 50,
+                                height: 50,
+                                cacheWidth: 50,
+                                cacheHeight: 50,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Icon(
+                                  Icons.person_rounded,
+                                  color: colors.onPrimaryContainer,
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -105,7 +138,7 @@ class HomeScreen extends StatelessWidget {
               onTap: () => onStart(FeedbackMode.colorMatch),
             ),
             const SizedBox(height: 14),
-            const _ComingSoonCard(),
+            _ComingSoonCard(onTap: onMultiplayer),
           ],
         ),
       ],
@@ -396,78 +429,88 @@ class _InfoPill extends StatelessWidget {
 }
 
 class _ComingSoonCard extends StatelessWidget {
-  const _ComingSoonCard();
+  const _ComingSoonCard({required this.onTap});
+
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      height: 92,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: dark ? colors.surfaceContainerHighest : const Color(0xFFF6F0FC),
-        border: Border.all(
-          color: dark ? colors.outline : const Color(0xFFE2D9EE),
-          width: 2,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(24),
+      child: Container(
+        height: 92,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          color: dark
+              ? colors.surfaceContainerHighest
+              : const Color(0xFFF6F0FC),
+          border: Border.all(
+            color: dark ? colors.outline : const Color(0xFFE2D9EE),
+            width: 2,
+          ),
+          borderRadius: BorderRadius.circular(24),
         ),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: const Color(0xFF8052E5),
-              borderRadius: BorderRadius.circular(17),
+        child: Row(
+          children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                color: const Color(0xFF8052E5),
+                borderRadius: BorderRadius.circular(17),
+              ),
+              child: const Icon(Icons.people_alt_rounded, color: Colors.white),
             ),
-            child: const Icon(Icons.people_alt_rounded, color: Colors.white),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Code duel',
-                  style: GoogleFonts.fredoka(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: colors.onSurface,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Code duel',
+                    style: GoogleFonts.fredoka(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: colors.onSurface,
+                    ),
                   ),
-                ),
-                Text(
-                  'Race a friend, same code',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.nunito(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: colors.onSurfaceVariant,
+                  Text(
+                    'Race to crack their secret',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.nunito(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: colors.onSurfaceVariant,
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: dark ? colors.surface : const Color(0xFFE8DDFB),
-              borderRadius: BorderRadius.circular(22),
-            ),
-            child: Text(
-              'Coming soon',
-              style: GoogleFonts.nunito(
-                color: dark ? const Color(0xFFA98BFF) : const Color(0xFF8052E5),
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
+                ],
               ),
             ),
-          ),
-        ],
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: dark ? colors.surface : const Color(0xFFE8DDFB),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Text(
+                'PLAY',
+                style: GoogleFonts.nunito(
+                  color: dark
+                      ? const Color(0xFFA98BFF)
+                      : const Color(0xFF8052E5),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

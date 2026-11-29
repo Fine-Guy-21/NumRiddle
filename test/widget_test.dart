@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:numriddle/app/launch_splash_screen.dart';
@@ -11,23 +12,79 @@ import 'package:numriddle/app/theme/numriddle_theme.dart';
 import 'package:numriddle/app/theme/numriddle_widgets.dart';
 import 'package:numriddle/features/home/presentation/home_screen.dart';
 import 'package:numriddle/features/how_to_play/presentation/screens/how_to_play_screen.dart';
-import 'package:numriddle/features/profile/presentation/statistics_dashboard.dart';
+import 'package:numriddle/features/auth/presentation/login_screen.dart';
+import 'package:numriddle/features/profile/presentation/profile_page.dart';
+import 'package:numriddle/features/settings/presentation/settings_screen.dart';
 import 'package:numriddle/features/single_player/presentation/game_screen.dart';
 import 'package:numriddle/features/single_player/presentation/result_screen.dart';
 import 'package:numriddle/shared/domain/feedback_mode.dart';
 import 'package:numriddle/shared/domain/game_record.dart';
 
 void main() {
-  testWidgets('shows the launch splash before opening the game hub', (
-    tester,
-  ) async {
+  test('game record IDs remain stable and are added to legacy records', () {
+    final record = GameRecord(
+      mode: FeedbackMode.logicGuess,
+      won: true,
+      attempts: 2,
+      duration: const Duration(seconds: 25),
+      finishedAt: DateTime(2025),
+    );
+    final restored = GameRecord.fromJson(record.toJson());
+    final legacyJson = record.toJson()..remove('clientId');
+    final migrated = GameRecord.fromJson(Map<String, dynamic>.from(legacyJson));
+
+    expect(restored.clientId, record.clientId);
+    expect(record.toJson()['finishedAt'], endsWith('Z'));
+    expect(migrated.clientId, matches(RegExp(r'^[0-9a-f-]{36}$')));
+    expect(GameRecord.fromJson(migrated.toJson()).clientId, migrated.clientId);
+  });
+
+  test(
+    'merges account history by ID and keeps the local copy on duplicates',
+    () {
+      final local = GameRecord(
+        clientId: '00000000-0000-4000-8000-000000000001',
+        mode: FeedbackMode.logicGuess,
+        won: true,
+        attempts: 2,
+        duration: const Duration(seconds: 20),
+        finishedAt: DateTime.utc(2025),
+      );
+      final duplicate = GameRecord(
+        clientId: local.clientId,
+        mode: FeedbackMode.logicGuess,
+        won: false,
+        attempts: 8,
+        duration: const Duration(seconds: 90),
+        finishedAt: DateTime.utc(2025, 1, 2),
+      );
+      final accountOnly = GameRecord(
+        clientId: '00000000-0000-4000-8000-000000000002',
+        mode: FeedbackMode.colorMatch,
+        won: false,
+        attempts: 8,
+        duration: const Duration(seconds: 90),
+        finishedAt: DateTime.utc(2025, 1, 3),
+      );
+
+      final merged = mergeGameRecords([local], [duplicate, accountOnly]);
+
+      expect(merged, hasLength(2));
+      expect(
+        merged.firstWhere((record) => record.clientId == local.clientId).won,
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets('shows entry choices, then remembers guest mode', (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(const NumRiddleApp());
+    await tester.pumpWidget(const ProviderScope(child: NumRiddleApp()));
 
     expect(find.byType(LaunchSplashScreen), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
@@ -35,14 +92,94 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 2800));
 
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+    expect(find.byType(LaunchSplashScreen), findsNothing);
+
+    await tester.tap(find.text('Continue as guest'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.byType(NrBottomBar), findsOneWidget);
-    expect(find.byType(LaunchSplashScreen), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const ProviderScope(child: NumRiddleApp()));
+    expect(find.byType(LaunchSplashScreen), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 2800));
+    expect(find.byType(LoginScreen), findsNothing);
+    expect(find.byType(HomeScreen), findsOneWidget);
+  });
+
+  testWidgets('Facebook entry only reports that it is coming soon', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(const ProviderScope(child: NumRiddleApp()));
+    await tester.pump(const Duration(milliseconds: 2800));
+
+    await tester.tap(find.text('Continue with Facebook'));
+    await tester.pump();
+
+    expect(find.text('Facebook sign-in is coming soon.'), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+  });
+
+  testWidgets('guest statistics page edits its name and shows game stats', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final records = [
+      GameRecord(
+        mode: FeedbackMode.logicGuess,
+        won: true,
+        attempts: 2,
+        duration: const Duration(seconds: 25),
+        finishedAt: DateTime.utc(2025),
+      ),
+      GameRecord(
+        mode: FeedbackMode.colorMatch,
+        won: false,
+        attempts: 8,
+        duration: const Duration(seconds: 80),
+        finishedAt: DateTime.utc(2025, 1, 2),
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildNumRiddleTheme(Brightness.light),
+        home: Scaffold(body: ProfileScreen(records: records)),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('NumRiddle player'), findsOneWidget);
+    expect(find.text('GAMES'), findsOneWidget);
+    expect(find.text('WINS'), findsOneWidget);
+    expect(find.text('WIN RATE'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('1'), findsNWidgets(2));
+    expect(find.text('50%'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Edit name'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'PuzzleFox');
+    await tester.tap(find.byTooltip('Save name'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('PuzzleFox'), findsOneWidget);
+    expect(
+      (await SharedPreferences.getInstance()).getString(
+        'numriddle.profile.display_name.v1',
+      ),
+      'PuzzleFox',
+    );
   });
 
   testWidgets('handles background and resume lifecycle events', (tester) async {
     SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(const NumRiddleApp());
+    await tester.pumpWidget(const ProviderScope(child: NumRiddleApp()));
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();
@@ -60,6 +197,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final selections = <String>[];
+    var multiplayerOpened = false;
 
     await tester.pumpWidget(
       MaterialApp(
@@ -68,6 +206,8 @@ void main() {
           body: HomeScreen(
             onStart: (mode) => selections.add('solo:${mode.name}'),
             onRules: () {},
+            onMultiplayer: () => multiplayerOpened = true,
+            onProfile: () {},
           ),
         ),
       ),
@@ -76,7 +216,7 @@ void main() {
     expect(find.byKey(const ValueKey('mode_logic')), findsOneWidget);
     expect(find.byKey(const ValueKey('mode_color')), findsOneWidget);
     expect(find.text('Code duel'), findsOneWidget);
-    expect(find.text('Coming soon'), findsOneWidget);
+    expect(find.text('Race to crack their secret'), findsOneWidget);
     final lightWordmark = tester.widget<Text>(
       find.byWidgetPredicate(
         (widget) =>
@@ -87,6 +227,8 @@ void main() {
     expect((lightSpans[0] as TextSpan).style!.color, const Color(0xFF171A18));
     expect((lightSpans[1] as TextSpan).style!.color, const Color(0xFFED713E));
 
+    await tester.tap(find.text('Code duel'));
+    expect(multiplayerOpened, isTrue);
     await tester.tap(find.text('Logic Guess'));
     await tester.pump();
     await tester.tap(find.text('Color Match'));
@@ -105,7 +247,12 @@ void main() {
         darkTheme: buildNumRiddleTheme(Brightness.dark),
         themeMode: ThemeMode.dark,
         home: Scaffold(
-          body: HomeScreen(onStart: (_) {}, onRules: () {}),
+          body: HomeScreen(
+            onStart: (_) {},
+            onRules: () {},
+            onMultiplayer: () {},
+            onProfile: () {},
+          ),
         ),
       ),
     );
@@ -120,6 +267,60 @@ void main() {
     expect((spans[0] as TextSpan).style!.color, Colors.white);
     expect((spans[1] as TextSpan).style!.color, const Color(0xFFED713E));
   });
+
+  testWidgets(
+    'shows provider connection status and connect actions in Settings',
+    (tester) async {
+      var googleConnects = 0;
+      var facebookConnects = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildNumRiddleTheme(Brightness.light),
+          home: Scaffold(
+            body: SettingsScreen(
+              themeMode: ThemeMode.light,
+              sound: true,
+              haptics: true,
+              onTheme: (_) {},
+              onSound: (_) {},
+              onHaptics: (_) {},
+              onConnectGoogle: () => googleConnects++,
+              onConnectFacebook: () => facebookConnects++,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Google'), findsOneWidget);
+      expect(find.text('Facebook'), findsOneWidget);
+      expect(find.text('Not connected'), findsNWidgets(2));
+      await tester.tap(find.text('Connect Google'));
+      await tester.tap(find.text('Connect Facebook'));
+      expect(googleConnects, 1);
+      expect(facebookConnects, 1);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildNumRiddleTheme(Brightness.light),
+          home: Scaffold(
+            body: SettingsScreen(
+              themeMode: ThemeMode.light,
+              sound: true,
+              haptics: true,
+              onTheme: (_) {},
+              onSound: (_) {},
+              onHaptics: (_) {},
+              googleConnected: true,
+              facebookConnected: true,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Connected'), findsNWidgets(2));
+      expect(find.text('Connect Google'), findsNothing);
+      expect(find.text('Connect Facebook'), findsNothing);
+    },
+  );
 
   testWidgets(
     'button press-down feedback fires on every enabled or disabled tap',
@@ -217,7 +418,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildNumRiddleTheme(Brightness.light),
-        home: Scaffold(body: StatisticsScreen(records: records)),
+        home: Scaffold(body: ProfileScreen(records: records)),
       ),
     );
 
@@ -234,7 +435,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('uses dark surfaces and readable text on the Stats page', (
+  testWidgets('uses dark surfaces and readable text on the Profile page', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -253,12 +454,12 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: theme,
-        home: Scaffold(body: StatisticsScreen(records: [record])),
+        home: Scaffold(body: ProfileScreen(records: [record])),
       ),
     );
 
-    final title = tester.widget<Text>(find.text('Your stats'));
-    expect(title.style?.color, theme.colorScheme.onSurface);
+    final title = tester.widget<Text>(find.text('YOUR STATS'));
+    expect(title.style?.color, const Color(0xFF4F6FE8));
     final raisedSurfaces = tester
         .widgetList<Container>(find.byType(Container))
         .where(
@@ -296,6 +497,7 @@ void main() {
       ),
     ];
     SharedPreferences.setMockInitialValues({
+      'numriddle.auth.entry_choice.v1': 'guest',
       'numriddle.game_records.v1': jsonEncode(
         savedRecords.map((record) => record.toJson()).toList(),
       ),
@@ -305,7 +507,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(const NumRiddleApp());
+    await tester.pumpWidget(const ProviderScope(child: NumRiddleApp()));
     await tester.pump(const Duration(milliseconds: 2800));
     await tester.pump();
     await tester.tap(find.text('Stats'));
@@ -501,7 +703,9 @@ void main() {
 
     expect(find.text('How to play Logic Guess'), findsOneWidget);
     expect(
-      find.textContaining('orange count is all digits in the code'),
+      find.textContaining(
+        'orange count is digits in the code but in the wrong position',
+      ),
       findsOneWidget,
     );
     expect(find.text('YOUR TIP'), findsOneWidget);

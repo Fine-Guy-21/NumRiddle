@@ -8,9 +8,9 @@ void main() {
   group('GuessEngine', () {
     test('matches the game feedback examples', () {
       final vectors = {
-        '2185': ('O--X', 1, 2),
-        '4235': ('XXXX', 4, 4),
-        '4321': ('XOO-', 1, 3),
+        '2185': ('O--X', 1, 1),
+        '4235': ('XXXX', 4, 0),
+        '4321': ('XOO-', 1, 2),
         '5324': ('OOOO', 0, 4),
         '1678': ('----', 0, 0),
       };
@@ -19,6 +19,9 @@ void main() {
         final result = GuessEngine.evaluate(secret: '4235', guess: entry.key);
         expect((result.marks, result.exact, result.present), entry.value);
       }
+
+      final mixed = GuessEngine.evaluate(secret: '1234', guess: '1263');
+      expect((mixed.marks, mixed.exact, mixed.present), ('XX-O', 2, 1));
     });
 
     test('generates a four-digit code without zeroes or repeats', () {
