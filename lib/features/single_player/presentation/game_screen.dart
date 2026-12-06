@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:numriddle/app/theme/numriddle_confirmation_dialog.dart';
 import 'package:numriddle/app/theme/numriddle_widgets.dart';
 import 'package:numriddle/core/audio/game_audio.dart';
 import 'package:numriddle/features/single_player/domain/engine/guess_engine.dart';
@@ -36,6 +37,8 @@ class _GameScreenState extends State<GameScreen> {
   final List<_Attempt> _attempts = [];
   String _input = '';
   bool _finished = false;
+  bool _exitConfirmationOpen = false;
+  bool _allowPop = false;
   int _seconds = 0;
 
   @override
@@ -143,66 +146,77 @@ class _GameScreenState extends State<GameScreen> {
   Future<void> _showInstructions() async {
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        icon: const Icon(Icons.help_outline_rounded),
-        title: Text('How to play ${widget.mode.label}'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                widget.mode == FeedbackMode.logicGuess
-                    ? 'Choose four different digits from 1 to 9, then check your guess. '
-                          'You have 10 attempts. The green count is digits in the correct '
-                          'position. The orange count is digits in the code but in the '
-                          'wrong position.'
-                    : 'Choose four different digits from 1 to 9, then check your guess. '
-                          'You have 8 attempts. A solid green tile means the digit is in '
-                          'the correct position. A solid orange tile means it is in the '
-                          'code but in another position. A flat grey tile means it is '
-                          'not in the code.',
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'YOUR TIP',
-                style: GoogleFonts.nunito(
-                  color: const Color(0xFF5E655F),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1,
-                ),
-              ),
-              const SizedBox(height: 7),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF3EEE2),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Text(
-                  _coachMessage,
-                  style: GoogleFonts.nunito(
-                    fontWeight: FontWeight.w700,
-                    height: 1.3,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          Listener(
-            onPointerDown: (_) => _tapFeedback(sound: GameSound.helpClose),
-            child: TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Got it'),
+      builder: (_) => NrConfirmationDialog(
+        title: 'How to play ${widget.mode.label}',
+        heightFactor: .8,
+        cancelLabel: null,
+        confirmLabel: 'Got it',
+        mascotLabel: 'NumRiddle mascot cheering you on',
+        onConfirmTapDown: () => _tapFeedback(sound: GameSound.helpClose),
+        onCloseTapDown: () => _tapFeedback(sound: GameSound.helpClose),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _InstructionSection(
+              title: 'Your mission',
+              description: 'The computer is hiding a secret code made of four different digits from 1 to 9.',
             ),
-          ),
-        ],
+            _InstructionSection(
+              title: 'Make a guess',
+              description:
+                  'Tap four different digits, then tap Check code. You get up to ${widget.mode.maxAttempts} guesses.',
+            ),
+            _InstructionSection(
+              title: 'Read the clues',
+              description: widget.mode == FeedbackMode.logicGuess
+                  ? 'Green tells you how many digits are in the right spot. Orange tells you how many digits from your guess are in the code, including the green ones.'
+                  : 'Each tile gives a clue: green is the right digit in the right spot, orange is in the code but in another spot, and grey is not in the code.',
+            ),
+            _InstructionSection(
+              title: 'Your tip',
+              description: _coachMessage,
+              highlighted: true,
+            ),
+          ],
+        ),
       ),
     );
+  }
+
+  Future<void> _confirmExit() async {
+    if (_finished || _exitConfirmationOpen || _allowPop) return;
+    _exitConfirmationOpen = true;
+    try {
+      final shouldLeave = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        barrierColor: const Color(0x99171A18),
+        builder: (_) => NrConfirmationDialog(
+          title: 'Leave game?',
+          content: Text(
+            'Your round is still going. If you leave now, this game will be lost.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.nunito(
+              fontSize: 13.5,
+              height: 1.3,
+              fontWeight: FontWeight.w700,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          confirmLabel: 'Leave game',
+          cancelLabel: 'Stay here',
+          confirmIcon: Icons.logout_outlined,
+          mascotLabel: 'NumRiddle mascot waving goodbye',
+        ),
+      );
+      if (shouldLeave != true || !mounted) return;
+      setState(() => _allowPop = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) Navigator.of(context).pop();
+      });
+    } finally {
+      _exitConfirmationOpen = false;
+    }
   }
 
   String get _coachMessage {
@@ -255,350 +269,414 @@ class _GameScreenState extends State<GameScreen> {
     final modeColor = widget.mode == FeedbackMode.logicGuess
         ? const Color(0xFFED713E)
         : const Color(0xFF2E9F78);
-    return Scaffold(
-      body: Stack(
-        children: [
-          const Positioned.fill(
-            child: CustomPaint(painter: _GameDotsPainter()),
-          ),
-          SafeArea(
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 20),
-              child: Column(
-                children: [
-                  SizedBox(
-                    height: compact ? 46 : 52,
-                    child: Row(
-                      children: [
-                        NrButton(
-                          label: '',
-                          semanticLabel: 'Return to play',
-                          icon: Icons.arrow_back_rounded,
-                          variant: NrButtonVariant.secondary,
-                          expand: false,
-                          height: compact ? 40 : 46,
-                          onTapDown: () =>
-                              _tapFeedback(sound: GameSound.button),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                        SizedBox(width: compact ? 6 : 12),
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 9,
-                                height: 9,
-                                decoration: BoxDecoration(
-                                  color: modeColor,
-                                  shape: BoxShape.circle,
+    return PopScope<void>(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_confirmExit());
+      },
+      child: Scaffold(
+        body: Stack(
+          children: [
+            const Positioned.fill(
+              child: CustomPaint(painter: _GameDotsPainter()),
+            ),
+            SafeArea(
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 20),
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: compact ? 46 : 52,
+                      child: Row(
+                        children: [
+                          NrButton(
+                            label: '',
+                            semanticLabel: 'Return to play',
+                            icon: Icons.arrow_back_rounded,
+                            variant: NrButtonVariant.secondary,
+                            expand: false,
+                            height: compact ? 40 : 46,
+                            onTapDown: () =>
+                                _tapFeedback(sound: GameSound.button),
+                            onPressed: _confirmExit,
+                          ),
+                          SizedBox(width: compact ? 6 : 12),
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 9,
+                                  height: 9,
+                                  decoration: BoxDecoration(
+                                    color: modeColor,
+                                    shape: BoxShape.circle,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  widget.mode.label.toUpperCase(),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    widget.mode.label.toUpperCase(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.nunito(
+                                      color: modeColor,
+                                      fontSize: compact ? 10 : 12,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: compact ? 1 : 1.8,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          _Pill(
+                            icon: Icons.timer_outlined,
+                            text: _time(_seconds),
+                          ),
+                          SizedBox(width: compact ? 4 : 8),
+                          NrButton(
+                            label: '',
+                            semanticLabel: 'How to play ${widget.mode.label}',
+                            icon: Icons.help_outline_rounded,
+                            variant: NrButtonVariant.secondary,
+                            expand: false,
+                            height: compact ? 40 : 46,
+                            onTapDown: () =>
+                                _tapFeedback(sound: GameSound.helpOpen),
+                            onPressed: _showInstructions,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: EdgeInsets.only(
+                        top: compact ? 6 : 14,
+                        bottom: compact ? 5 : 10,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Crack the code',
+                            style: GoogleFonts.fredoka(
+                              color: colors.onSurface,
+                              fontSize: compact ? 32 : 39,
+                              fontWeight: FontWeight.w700,
+                              height: 1,
+                            ),
+                          ),
+                          SizedBox(height: compact ? 3 : 7),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text: '${_attempts.length}',
+                                        style: TextStyle(color: modeColor),
+                                      ),
+                                      TextSpan(
+                                        text:
+                                            ' / ${widget.mode.maxAttempts} attempts used',
+                                        style: TextStyle(
+                                          color: colors.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: GoogleFonts.nunito(
-                                    color: modeColor,
-                                    fontSize: compact ? 10 : 12,
+                                    fontSize: compact ? 12 : 14,
                                     fontWeight: FontWeight.w800,
-                                    letterSpacing: compact ? 1 : 1.8,
                                   ),
                                 ),
                               ),
+                              const SizedBox(width: 6),
+                              // Flexible(
+                              //   child: Text(
+                              //     '4 UNIQUE DIGITS · 1–9',
+                              //     maxLines: 1,
+                              //     overflow: TextOverflow.ellipsis,
+                              //     textAlign: TextAlign.right,
+                              //     style: GoogleFonts.nunito(
+                              //       color: const Color(0xFF626A64),
+                              //       fontSize: compact ? 8 : 10,
+                              //       fontWeight: FontWeight.w800,
+                              //       letterSpacing: compact ? .5 : 1,
+                              //     ),
+                              //   ),
+                              // ),
                             ],
                           ),
-                        ),
-                        _Pill(
-                          icon: Icons.timer_outlined,
-                          text: _time(_seconds),
-                        ),
-                        SizedBox(width: compact ? 4 : 8),
-                        NrButton(
-                          label: '',
-                          semanticLabel: 'How to play ${widget.mode.label}',
-                          icon: Icons.help_outline_rounded,
-                          variant: NrButtonVariant.secondary,
-                          expand: false,
-                          height: compact ? 40 : 46,
-                          onTapDown: () =>
-                              _tapFeedback(sound: GameSound.helpOpen),
-                          onPressed: _showInstructions,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: EdgeInsets.only(
-                      top: compact ? 6 : 14,
-                      bottom: compact ? 5 : 10,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Crack the code',
-                          style: GoogleFonts.fredoka(
-                            color: colors.onSurface,
-                            fontSize: compact ? 32 : 39,
-                            fontWeight: FontWeight.w700,
-                            height: 1,
-                          ),
-                        ),
-                        SizedBox(height: compact ? 3 : 7),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text.rich(
-                                TextSpan(
-                                  children: [
-                                    TextSpan(
-                                      text: '${_attempts.length}',
-                                      style: TextStyle(color: modeColor),
-                                    ),
-                                    TextSpan(
-                                      text:
-                                          ' / ${widget.mode.maxAttempts} attempts used',
-                                      style: TextStyle(
-                                        color: colors.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.nunito(
-                                  fontSize: compact ? 12 : 14,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            // Flexible(
-                            //   child: Text(
-                            //     '4 UNIQUE DIGITS · 1–9',
-                            //     maxLines: 1,
-                            //     overflow: TextOverflow.ellipsis,
-                            //     textAlign: TextAlign.right,
-                            //     style: GoogleFonts.nunito(
-                            //       color: const Color(0xFF626A64),
-                            //       fontSize: compact ? 8 : 10,
-                            //       fontWeight: FontWeight.w800,
-                            //       letterSpacing: compact ? .5 : 1,
-                            //     ),
-                            //   ),
-                            // ),
-                          ],
-                        ),
-                        SizedBox(height: compact ? 5 : 9),
-                        Row(
-                          children: List.generate(widget.mode.maxAttempts, (
-                            index,
-                          ) {
-                            return Expanded(
-                              child: Container(
-                                height: 7,
-                                margin: EdgeInsets.only(
-                                  right: index == widget.mode.maxAttempts - 1
-                                      ? 0
-                                      : 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: index < _attempts.length
-                                      ? modeColor
-                                      : colors.surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(5),
-                                  boxShadow: index < _attempts.length
-                                      ? [
-                                          BoxShadow(
-                                            color: modeColor.withAlpha(60),
-                                            offset: const Offset(0, 2),
-                                          ),
-                                        ]
-                                      : null,
-                                ),
-                              ),
-                            );
-                          }),
-                        ),
-                        SizedBox(height: compact ? 7 : 12),
-                        Row(
-                          children: List.generate(4, (index) {
-                            final filled = index < _input.length;
-                            final isCursor =
-                                index == _input.length && !_finished;
-                            return Expanded(
-                              child: Padding(
-                                padding: EdgeInsets.only(
-                                  right: index == 3 ? 0 : 10,
-                                ),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 150),
-                                  height: compact ? 60 : 76,
+                          SizedBox(height: compact ? 5 : 9),
+                          Row(
+                            children: List.generate(widget.mode.maxAttempts, (
+                              index,
+                            ) {
+                              return Expanded(
+                                child: Container(
+                                  height: 7,
+                                  margin: EdgeInsets.only(
+                                    right: index == widget.mode.maxAttempts - 1
+                                        ? 0
+                                        : 5,
+                                  ),
                                   decoration: BoxDecoration(
-                                    color: filled
-                                        ? const Color(0xFFFFE7DA)
+                                    color: index < _attempts.length
+                                        ? modeColor
                                         : colors.surfaceContainerHighest,
-                                    borderRadius: BorderRadius.circular(22),
-                                    border: Border.all(
-                                      color: filled || isCursor
-                                          ? const Color(0xFFEF7045)
-                                          : colors.outline,
-                                      width: 2,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
+                                    borderRadius: BorderRadius.circular(5),
+                                    boxShadow: index < _attempts.length
+                                        ? [
+                                            BoxShadow(
+                                              color: modeColor.withAlpha(60),
+                                              offset: const Offset(0, 2),
+                                            ),
+                                          ]
+                                        : null,
+                                  ),
+                                ),
+                              );
+                            }),
+                          ),
+                          SizedBox(height: compact ? 7 : 12),
+                          Row(
+                            children: List.generate(4, (index) {
+                              final filled = index < _input.length;
+                              final isCursor =
+                                  index == _input.length && !_finished;
+                              return Expanded(
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    right: index == 3 ? 0 : 10,
+                                  ),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 150),
+                                    height: compact ? 60 : 76,
+                                    decoration: BoxDecoration(
+                                      color: filled
+                                          ? const Color(0xFFFFE7DA)
+                                          : colors.surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(22),
+                                      border: Border.all(
                                         color: filled || isCursor
-                                            ? const Color(0xFFC6532B)
+                                            ? const Color(0xFFEF7045)
                                             : colors.outline,
-                                        offset: const Offset(0, 5),
+                                        width: 2,
                                       ),
-                                    ],
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    filled
-                                        ? _input[index]
-                                        : isCursor
-                                        ? '|'
-                                        : '•',
-                                    style: GoogleFonts.fredoka(
-                                      fontSize: compact ? 26 : 32,
-                                      fontWeight: FontWeight.w700,
-                                      color: filled || isCursor
-                                          ? const Color(0xFF3B2117)
-                                          : colors.onSurfaceVariant,
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: filled || isCursor
+                                              ? const Color(0xFFC6532B)
+                                              : colors.outline,
+                                          offset: const Offset(0, 5),
+                                        ),
+                                      ],
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      filled
+                                          ? _input[index]
+                                          : isCursor
+                                          ? '|'
+                                          : '•',
+                                      style: GoogleFonts.fredoka(
+                                        fontSize: compact ? 26 : 32,
+                                        fontWeight: FontWeight.w700,
+                                        color: filled || isCursor
+                                            ? const Color(0xFF3B2117)
+                                            : colors.onSurfaceVariant,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            );
-                          }),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (widget.mode == FeedbackMode.colorMatch)
-                    const _FeedbackLegend(colorMatch: true),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        if (_attempts.isNotEmpty &&
-                            widget.mode == FeedbackMode.logicGuess)
-                          const _FeedbackLegend(colorMatch: false),
-                        Expanded(
-                          child: _attempts.isEmpty
-                              ? Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        'Make a 4-digit guess',
-                                        style: GoogleFonts.fredoka(
-                                          color: colors.onSurface,
-                                          fontSize: 20,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'Choose four different digits from 1 to 9.',
-                                        textAlign: TextAlign.center,
-                                        style: GoogleFonts.nunito(
-                                          color: colors.onSurfaceVariant,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              : ListView.builder(
-                                  padding: const EdgeInsets.only(
-                                    top: 5,
-                                    bottom: 8,
-                                  ),
-                                  reverse: true,
-                                  itemCount: _attempts.length,
-                                  itemBuilder: (context, index) => _AttemptRow(
-                                    attempt:
-                                        _attempts[_attempts.length - index - 1],
-                                    mode: widget.mode,
-                                    number: _attempts.length - index,
-                                  ),
-                                ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 5),
-                    child: GridView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: 9,
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 3,
-                        mainAxisSpacing: 7,
-                        crossAxisSpacing: 8,
-                        mainAxisExtent: compact ? 52 : 64,
+                              );
+                            }),
+                          ),
+                        ],
                       ),
-                      itemBuilder: (context, index) {
-                        final digit = index + 1;
-                        final disabled =
-                            _finished ||
-                            _input.length == 4 ||
-                            _input.contains('$digit');
-                        return _DigitKey(
-                          digit: digit,
-                          disabled: disabled,
-                          height: compact ? 48 : 60,
-                          onTapDown: _tapFeedback,
-                          onTap: () => _digit(digit),
-                        );
-                      },
                     ),
-                  ),
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(0, compact ? 4 : 8, 0, 4),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 88,
-                          child: NrButton(
-                            label: '',
-                            semanticLabel: 'Backspace',
-                            icon: Icons.backspace_outlined,
-                            variant: NrButtonVariant.secondary,
-                            height: compact ? 46 : 56,
-                            onTapDown: () =>
-                                _tapFeedback(sound: GameSound.button),
-                            onPressed: _input.isEmpty || _finished
-                                ? null
-                                : _backspace,
+                    if (widget.mode == FeedbackMode.colorMatch)
+                      const _FeedbackLegend(colorMatch: true),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          if (_attempts.isNotEmpty &&
+                              widget.mode == FeedbackMode.logicGuess)
+                            const _FeedbackLegend(colorMatch: false),
+                          Expanded(
+                            child: _attempts.isEmpty
+                                ? Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          'Make a 4-digit guess',
+                                          style: GoogleFonts.fredoka(
+                                            color: colors.onSurface,
+                                            fontSize: 20,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Choose four different digits from 1 to 9.',
+                                          textAlign: TextAlign.center,
+                                          style: GoogleFonts.nunito(
+                                            color: colors.onSurfaceVariant,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : ListView.builder(
+                                    padding: const EdgeInsets.only(
+                                      top: 5,
+                                      bottom: 8,
+                                    ),
+                                    reverse: true,
+                                    itemCount: _attempts.length,
+                                    itemBuilder: (context, index) =>
+                                        _AttemptRow(
+                                          attempt:
+                                              _attempts[_attempts.length -
+                                                  index -
+                                                  1],
+                                          mode: widget.mode,
+                                          number: _attempts.length - index,
+                                        ),
+                                  ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: NrButton(
-                            onTapDown: _checkTapDown,
-                            onPressed: _input.length == 4 && !_finished
-                                ? _submit
-                                : null,
-                            icon: _input.length == 4
-                                ? Icons.lock_open_rounded
-                                : Icons.lock_outline_rounded,
-                            label: 'Check code',
-                            height: compact ? 46 : 56,
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                    Padding(
+                      padding: const EdgeInsets.only(top: 5),
+                      child: GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: 9,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 7,
+                          crossAxisSpacing: 8,
+                          mainAxisExtent: compact ? 52 : 64,
+                        ),
+                        itemBuilder: (context, index) {
+                          final digit = index + 1;
+                          final disabled =
+                              _finished ||
+                              _input.length == 4 ||
+                              _input.contains('$digit');
+                          return _DigitKey(
+                            digit: digit,
+                            disabled: disabled,
+                            height: compact ? 48 : 60,
+                            onTapDown: _tapFeedback,
+                            onTap: () => _digit(digit),
+                          );
+                        },
+                      ),
+                    ),
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(0, compact ? 4 : 8, 0, 4),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 88,
+                            child: NrButton(
+                              label: '',
+                              semanticLabel: 'Backspace',
+                              icon: Icons.backspace_outlined,
+                              variant: NrButtonVariant.secondary,
+                              height: compact ? 46 : 56,
+                              onTapDown: () =>
+                                  _tapFeedback(sound: GameSound.button),
+                              onPressed: _input.isEmpty || _finished
+                                  ? null
+                                  : _backspace,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: NrButton(
+                              onTapDown: _checkTapDown,
+                              onPressed: _input.length == 4 && !_finished
+                                  ? _submit
+                                  : null,
+                              icon: _input.length == 4
+                                  ? Icons.lock_open_rounded
+                                  : Icons.lock_outline_rounded,
+                              label: 'Check code',
+                              height: compact ? 46 : 56,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InstructionSection extends StatelessWidget {
+  const _InstructionSection({
+    required this.title,
+    required this.description,
+    this.highlighted = false,
+  });
+
+  final String title;
+  final String description;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final body = Text(
+      description,
+      style: GoogleFonts.nunito(
+        color: colors.onSurface,
+        fontWeight: FontWeight.w700,
+        height: 1.3,
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title.toUpperCase(),
+            style: GoogleFonts.nunito(
+              color: colors.onSurfaceVariant,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1,
+            ),
           ),
+          const SizedBox(height: 7),
+          if (highlighted)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: body,
+            )
+          else
+            body,
         ],
       ),
     );
@@ -621,7 +699,7 @@ class _FeedbackLegend extends StatelessWidget {
           ]
         : const [
             (Color(0xFF2E9F78), 'right place'),
-            (Color(0xFFEF7045), 'wrong place'),
+            (Color(0xFFEF7045), 'existing numbers'),
           ];
     final labelColor = theme.brightness == Brightness.dark
         ? theme.colorScheme.onSurfaceVariant
@@ -766,7 +844,7 @@ class _AttemptRow extends StatelessWidget {
                   const SizedBox(width: 8),
                   _Count(
                     color: const Color(0xFFEF7045),
-                    value: attempt.feedback.present,
+                    value: attempt.feedback.existing,
                   ),
                 ],
               ),

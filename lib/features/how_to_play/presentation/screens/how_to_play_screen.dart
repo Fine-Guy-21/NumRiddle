@@ -76,7 +76,7 @@ class HowToPlayScreen extends StatelessWidget {
             const _RuleStep(
               '03',
               'Read the feedback',
-              'X means right digit, right place. O means in the code, different place. A dash means it is not in the code.',
+              'In Color Match, X is the right digit in the right place, O is in the code but in a different place, and a dash is not in the code. In Logic Guess, green counts digits in the right place and orange counts all guessed digits in the code, including the green ones.',
               color: Color(0xFF6D88C4),
             ),
             const _RuleStep(
@@ -312,6 +312,16 @@ class _ExampleCard extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'With secret 4235 and guess 2185, Color Match shows O − − X. Logic Guess shows green 1 (the 5 is in the right spot) and orange 2 (the 2 and 5 are in the code).',
+            style: GoogleFonts.nunito(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              height: 1.35,
+            ),
           ),
         ],
       ),

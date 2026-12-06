@@ -9,7 +9,10 @@ class GuessFeedback {
 
   final String marks;
   final int exact;
-  final int present;
+  final int present; // Right digit, wrong spot only.
+
+  /// Every guessed digit that exists in the secret, green ones included.
+  int get existing => exact + present;
 }
 
 abstract final class GuessEngine {

@@ -18,10 +18,18 @@ void main() {
       for (final entry in vectors.entries) {
         final result = GuessEngine.evaluate(secret: '4235', guess: entry.key);
         expect((result.marks, result.exact, result.present), entry.value);
+        expect(result.existing, entry.value.$2 + entry.value.$3);
       }
 
       final mixed = GuessEngine.evaluate(secret: '1234', guess: '1263');
       expect((mixed.marks, mixed.exact, mixed.present), ('XX-O', 2, 1));
+    });
+
+    test('existing includes exact matches and misplaced digits', () {
+      final result = GuessEngine.evaluate(secret: '1234', guess: '1378');
+
+      expect((result.marks, result.exact, result.present), ('XO--', 1, 1));
+      expect(result.existing, 2);
     });
 
     test('generates a four-digit code without zeroes or repeats', () {

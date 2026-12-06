@@ -257,10 +257,12 @@ void main() {
     expect(find.text('Log out'), findsOneWidget);
     await tester.tap(find.text('Log out'));
     await tester.pump();
-    expect(find.text('Log out and clear this device?'), findsOneWidget);
+    expect(find.text('Log out?'), findsOneWidget);
     expect(logoutCalls, 0);
 
-    await tester.tap(find.text('Clear & log out'));
+    await tester.tap(
+      find.descendant(of: find.byType(Dialog), matching: find.text('Log out')),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(logoutCalls, 1);
@@ -764,6 +766,12 @@ void main() {
     await tester.drag(find.byType(ListView), const Offset(0, -900));
     await tester.pump();
     expect(find.textContaining('SECRET 4235'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Color Match shows O − − X. Logic Guess shows green 1',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('shows Logic Guess rules in the game help dialog', (
@@ -788,12 +796,29 @@ void main() {
     expect(find.text('Make a 4-digit guess'), findsOneWidget);
 
     await tester.tap(find.bySemanticsLabel('How to play Logic Guess'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('How to play Logic Guess'), findsOneWidget);
     expect(
+      tester
+          .getSize(find.byKey(const Key('nr-confirmation-dialog-fixed-height')))
+          .height,
+      closeTo(566 * .8, 1),
+    );
+    expect(
+      find.byKey(const Key('nr-confirmation-dialog-scroll')),
+      findsOneWidget,
+    );
+    expect(
       find.textContaining(
-        'orange count is digits in the code but in the wrong position',
+        'Green tells you how many digits are in the right spot.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        'Orange tells you how many digits from your guess are in the code, including the green ones.',
       ),
       findsOneWidget,
     );
@@ -804,7 +829,8 @@ void main() {
     );
 
     await tester.tap(find.text('Got it'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
   });
 
   testWidgets('shows Color Match rules in the game help dialog', (
@@ -827,16 +853,81 @@ void main() {
     );
 
     await tester.tap(find.bySemanticsLabel('How to play Color Match'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('How to play Color Match'), findsOneWidget);
     expect(
-      find.textContaining('A solid orange tile means it is in'),
+      tester
+          .getSize(find.byKey(const Key('nr-confirmation-dialog-fixed-height')))
+          .height,
+      closeTo(844 * .8, 1),
+    );
+    expect(
+      find.byKey(const Key('nr-confirmation-dialog-scroll')),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('orange is in the code but in another spot'),
       findsOneWidget,
     );
     expect(find.text('YOUR TIP'), findsOneWidget);
 
     await tester.tap(find.text('Got it'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
+  testWidgets('confirms both system and in-game back before leaving a round', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildNumRiddleTheme(Brightness.light),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => GameScreen(
+                    mode: FeedbackMode.logicGuess,
+                    onFinished: (_) {},
+                    sound: false,
+                    haptics: false,
+                  ),
+                ),
+              ),
+              child: const Text('Open game'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open game'));
     await tester.pumpAndSettle();
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Leave game?'), findsOneWidget);
+    await tester.tap(find.text('Stay here'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Make a 4-digit guess'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('Return to play'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Leave game?'), findsOneWidget);
+    await tester.tap(find.text('Leave game'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Open game'), findsOneWidget);
   });
 }
