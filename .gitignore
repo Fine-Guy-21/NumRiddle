@@ -32,7 +32,6 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
-/.env
 
 # Symbolication related
 app.*.symbols
@@ -47,3 +46,7 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# ENv
+
+.env

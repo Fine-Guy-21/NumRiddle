@@ -151,13 +151,16 @@ class MultiplayerApi {
   }
 
   Future<void> logout() async {
-    await _authorized((token) async {
-      await _dio.post<void>(
-        ApiEndpoints.logoutSession,
-        options: _authOptions(token),
-      );
-    }, allowGuestCreation: false);
-    await _clearSession();
+    try {
+      await _authorized((token) async {
+        await _dio.post<void>(
+          ApiEndpoints.logoutSession,
+          options: _authOptions(token),
+        );
+      }, allowGuestCreation: false);
+    } finally {
+      await _clearSession();
+    }
   }
 
   Future<Map<String, String?>> captureSession() async => {
@@ -359,6 +362,7 @@ class MultiplayerApi {
     await _storage.delete(key: _refreshKey);
     await _storage.delete(key: _accessExpiryKey);
     await _storage.delete(key: _userKey);
+    await _storage.delete(key: _deviceKey);
     await _storage.delete(key: _serverDeviceKey);
     await _storage.delete(key: _accountSessionKey);
   }

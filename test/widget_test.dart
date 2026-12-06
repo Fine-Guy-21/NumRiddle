@@ -230,7 +230,7 @@ void main() {
     );
   });
 
-  testWidgets('Profile confirms before calling save-and-logout', (
+  testWidgets('Profile confirms before calling clear-and-logout', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -249,13 +249,18 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    await tester.scrollUntilVisible(
+      find.text('Log out'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Log out'), findsOneWidget);
     await tester.tap(find.text('Log out'));
     await tester.pump();
-    expect(find.text('Save and log out?'), findsOneWidget);
+    expect(find.text('Log out and clear this device?'), findsOneWidget);
     expect(logoutCalls, 0);
 
-    await tester.tap(find.text('Save & log out'));
+    await tester.tap(find.text('Clear & log out'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(logoutCalls, 1);

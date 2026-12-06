@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,8 +24,13 @@ import 'package:numriddle/features/single_player/presentation/game_screen.dart';
 import 'package:numriddle/core/widgets/failure_snackbar.dart';
 import 'package:numriddle/shared/domain/feedback_mode.dart';
 import 'package:numriddle/shared/domain/game_record.dart';
+import 'package:numriddle/app/theme/numriddle_widgets.dart';
 
 enum _AccountDataChoice { keepLocal, merge, useAccount }
+
+const _dlgBlue = Color(0xFF4F6FE8);
+const _dlgGreen = Color(0xFF2E9F78);
+const _dlgEdge = Color(0xFFE5DDC9);
 
 class NumRiddleApp extends StatefulWidget {
   const NumRiddleApp({super.key});
@@ -152,6 +158,7 @@ class _AppShellState extends ConsumerState<AppShell>
   bool _googleRecoveryInProgress = false;
   bool _syncInProgress = false;
   bool _syncRequestedAgain = false;
+  int _syncGeneration = 0;
   late final Future<void> _recordsLoaded;
   late final StreamSubscription<List<ConnectivityResult>>
   _connectivitySubscription;
@@ -253,36 +260,61 @@ class _AppShellState extends ConsumerState<AppShell>
   }
 
   Future<void> _logout() async {
+    _syncGeneration++;
+    _syncRequestedAgain = false;
+    _accountMode = false;
+    _accountVerified = false;
     await _recordsLoaded;
     final api = _multiplayerApi;
+    var historySaved = true;
     if (_records.isNotEmpty) {
-      await api.pushGameRecords(
-        _records.map((record) => record.toJson()).toList(growable: false),
-      );
+      try {
+        await api.pushGameRecords(
+          _records.map((record) => record.toJson()).toList(growable: false),
+        );
+      } on Object {
+        historySaved = false;
+      }
     }
-    await api.logout();
+    var serverLogoutSucceeded = true;
+    try {
+      await api.logout();
+    } on Object {
+      serverLogoutSucceeded = false;
+    }
 
     final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(_entryChoiceKey, 'guest');
-    await preferences.setBool(_googleLinkedKey, false);
-    await preferences.remove(_googlePictureUrlKey);
+    final userDataKeys = preferences
+        .getKeys()
+        .where(
+          (key) =>
+              key == _recordsKey ||
+              key.startsWith('numriddle.auth.') ||
+              key.startsWith('numriddle.profile.') ||
+              key.startsWith(_syncCursorKeyPrefix),
+        )
+        .toList();
+    for (final key in userDataKeys) {
+      await preferences.remove(key);
+    }
     if (!mounted) return;
     setState(() {
+      _records.clear();
+      _showEntryChoice = true;
       _accountMode = false;
       _accountVerified = false;
       _connectedProviders = {};
       _avatarUrl = null;
       _tab = 0;
     });
+    final message = !serverLogoutSucceeded
+        ? 'Local data cleared. Server sign-out could not be confirmed.'
+        : !historySaved
+        ? 'Logged out and local data cleared. Some rounds could not be synced.'
+        : 'Logged out. Local account data was cleared.';
     ScaffoldMessenger.maybeOf(context)
       ?..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text(
-            'History saved. You are signed out; local rounds remain on this device.',
-          ),
-        ),
-      );
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _dismissSplash() async {
@@ -356,8 +388,7 @@ class _AppShellState extends ConsumerState<AppShell>
     }
   }
 
-  Future<void> _continueWithGoogle() =>
-      _connectProvider('GOOGLE', fromEntryFlow: true);
+  Future<void> _continueWithGoogle() => _connectProvider('GOOGLE');
 
   void _connectGoogleFromSettings() =>
       unawaited(_connectProviderFromSettings('GOOGLE'));
@@ -373,10 +404,7 @@ class _AppShellState extends ConsumerState<AppShell>
     }
   }
 
-  Future<void> _connectProvider(
-    String provider, {
-    bool fromEntryFlow = false,
-  }) async {
+  Future<void> _connectProvider(String provider) async {
     final token = provider == 'GOOGLE'
         ? await _socialAuth.googleIdToken()
         : await _socialAuth.facebookAccessToken();
@@ -406,7 +434,7 @@ class _AppShellState extends ConsumerState<AppShell>
       );
       final profile = await api.getProfile(allowGuestCreation: false);
       final (remoteRecords, remoteCursor) = await _pullAllGameRecords(api);
-      final choice = localRecords.isEmpty && remoteRecords.isEmpty
+      final choice = localRecords.isEmpty
           ? _AccountDataChoice.merge
           : await _chooseAccountData(
               provider: provider,
@@ -414,12 +442,7 @@ class _AppShellState extends ConsumerState<AppShell>
               accountCount: remoteRecords.length,
             );
 
-      if (choice == null || choice == _AccountDataChoice.keepLocal) {
-        if (fromEntryFlow) {
-          await _continueAsGuest();
-        }
-        return;
-      }
+      if (choice == null || choice == _AccountDataChoice.keepLocal) return;
 
       final records = switch (choice) {
         _AccountDataChoice.keepLocal => localRecords,
@@ -482,46 +505,11 @@ class _AppShellState extends ConsumerState<AppShell>
     return showDialog<_AccountDataChoice>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: const Text('Choose game history'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'This device has $localCount local rounds. The $providerName account has $accountCount rounds.',
-            ),
-            const SizedBox(height: 18),
-            OutlinedButton(
-              onPressed: () =>
-                  Navigator.pop(context, _AccountDataChoice.keepLocal),
-              child: const Text('Keep local, unlinked'),
-            ),
-            const Text(
-              'Keep this device’s history separate from the account.',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, _AccountDataChoice.merge),
-              child: const Text('Link local rounds'),
-            ),
-            const Text(
-              'Upload local rounds and combine both histories.',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: () =>
-                  Navigator.pop(context, _AccountDataChoice.useAccount),
-              child: const Text('Use connected account'),
-            ),
-            const Text(
-              'Replace this device’s history with the account’s rounds.',
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
+      barrierColor: const Color(0x99171A18),
+      builder: (context) => _AccountDataDialog(
+        providerName: providerName,
+        localCount: localCount,
+        accountCount: accountCount,
       ),
     );
   }
@@ -591,11 +579,14 @@ class _AppShellState extends ConsumerState<AppShell>
       _syncRequestedAgain = true;
       return;
     }
+    final syncGeneration = _syncGeneration;
     _syncInProgress = true;
     try {
       await _recordsLoaded;
+      if (syncGeneration != _syncGeneration) return;
       final api = _multiplayerApi;
       final deviceId = await api.syncDeviceId;
+      if (syncGeneration != _syncGeneration) return;
       final records = _records.toList(growable: false);
       for (var start = 0; start < records.length; start += 100) {
         final batch = records
@@ -604,15 +595,18 @@ class _AppShellState extends ConsumerState<AppShell>
             .map((record) => record.toJson())
             .toList(growable: false);
         await api.pushGameRecords(batch);
+        if (syncGeneration != _syncGeneration) return;
       }
 
       final preferences = await SharedPreferences.getInstance();
+      if (syncGeneration != _syncGeneration) return;
       final cursorKey = '$_syncCursorKeyPrefix$deviceId';
       var cursor = preferences.getString(cursorKey) ?? '0';
       final merged = {for (final record in _records) record.clientId: record};
       var hasMore = true;
       while (hasMore) {
         final page = await api.pullGameRecords(cursor);
+        if (syncGeneration != _syncGeneration) return;
         final remoteRecords = page['records'];
         if (remoteRecords is List) {
           for (final remote in remoteRecords.whereType<Map>()) {
@@ -787,6 +781,397 @@ class _AppShellState extends ConsumerState<AppShell>
             onSelected: (index) {
               setState(() => _tab = index);
             },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AccountDataDialog extends StatelessWidget {
+  const _AccountDataDialog({
+    required this.providerName,
+    required this.localCount,
+    required this.accountCount,
+  });
+
+  final String providerName;
+  final int localCount;
+  final int accountCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final edge = dark ? colors.outline : _dlgEdge;
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      // Extra top room so the mascot can sit above the card.
+      insetPadding: const EdgeInsets.fromLTRB(20, 80, 20, 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: dark
+                    ? colors.surfaceContainerHighest
+                    : const Color(0xFFFFFEFA),
+                borderRadius: BorderRadius.circular(32),
+                border: Border.all(color: edge, width: 2),
+                boxShadow: [BoxShadow(color: edge, offset: const Offset(0, 5))],
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 68, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Choose game history',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.fredoka(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w700,
+                        color: colors.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Pick what happens to your rounds when you link $providerName.',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.nunito(
+                        fontSize: 13.5,
+                        height: 1.3,
+                        fontWeight: FontWeight.w700,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _CountChip(
+                            icon: Icons.phone_android_rounded,
+                            label: 'THIS DEVICE',
+                            count: localCount,
+                            color: _dlgBlue,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _CountChip(
+                            icon: Icons.cloud_done_rounded,
+                            label: providerName.toUpperCase(),
+                            count: accountCount,
+                            color: _dlgGreen,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    _ChoiceCard(
+                      primary: true,
+                      tag: 'RECOMMENDED',
+                      icon: Icons.merge_rounded,
+                      accent: const Color(0xFFED713E),
+                      title: 'Link local rounds',
+                      description:
+                          'Upload local rounds and combine both histories.',
+                      onTap: () =>
+                          Navigator.pop(context, _AccountDataChoice.merge),
+                    ),
+                    const SizedBox(height: 10),
+                    _ChoiceCard(
+                      icon: Icons.cloud_download_rounded,
+                      accent: _dlgBlue,
+                      title: 'Use connected account',
+                      description: 'Replace this device’s history with the account’s rounds.',
+                      onTap: () =>
+                          Navigator.pop(context, _AccountDataChoice.useAccount),
+                    ),
+                    const SizedBox(height: 10),
+                    _ChoiceCard(
+                      icon: Icons.link_off_rounded,
+                      accent: colors.onSurfaceVariant,
+                      title: 'Keep local, unlinked',
+                      description: 'Keep this device’s history separate from the account.',
+                      onTap: () =>
+                          Navigator.pop(context, _AccountDataChoice.keepLocal),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            // Mascot peeking over the top edge.
+            Positioned(
+              top: -70,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: NrMascot(
+                  pose: NrPose.think,
+                  size: 128,
+                  semanticLabel: 'NumRiddle mascot thinking',
+                ),
+              ),
+            ),
+            // Close button, top right.
+            Positioned(
+              top: 6,
+              right: 6,
+              child: Semantics(
+                button: true,
+                label: 'Close',
+                excludeSemantics: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.pop(context),
+                  child: SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Center(
+                      child: Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: colors.surface,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: edge, width: 2),
+                          boxShadow: [
+                            BoxShadow(color: edge, offset: const Offset(0, 3)),
+                          ],
+                        ),
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 22,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CountChip extends StatelessWidget {
+  const _CountChip({
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final int count;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.withAlpha(24),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: color.withAlpha(90), width: 2),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, color: Colors.white, size: 19),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.nunito(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: .4,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                Text(
+                  '$count ${count == 1 ? 'round' : 'rounds'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.fredoka(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: colors.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Tactile 3D option card, same press behaviour as the game buttons.
+class _ChoiceCard extends StatefulWidget {
+  const _ChoiceCard({
+    required this.icon,
+    required this.accent,
+    required this.title,
+    required this.description,
+    required this.onTap,
+    this.primary = false,
+    this.tag,
+  });
+
+  final IconData icon;
+  final Color accent;
+  final String title;
+  final String description;
+  final VoidCallback onTap;
+  final bool primary;
+  final String? tag;
+
+  @override
+  State<_ChoiceCard> createState() => _ChoiceCardState();
+}
+
+class _ChoiceCardState extends State<_ChoiceCard> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final primary = widget.primary;
+    final border = dark ? colors.outline : _dlgEdge;
+    final fg = primary ? const Color(0xFF171A18) : colors.onSurface;
+    final sub = primary ? const Color(0xCC171A18) : colors.onSurfaceVariant;
+    final edge = primary ? const Color(0xFFA9471F) : border;
+    final dy = _down ? 3.0 : 0.0;
+
+    return Semantics(
+      button: true,
+      label: '${widget.title}. ${widget.description}',
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapUp: (_) => setState(() => _down = false),
+        onTapCancel: () => setState(() => _down = false),
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: AnimatedContainer(
+            duration: Duration(milliseconds: reduce ? 0 : 80),
+            transform: Matrix4.translationValues(0, dy, 0),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              gradient: primary
+                  ? const LinearGradient(
+                      colors: [Color(0xFFED713E), Color(0xFFFFB15C)],
+                    )
+                  : null,
+              color: primary ? null : colors.surface,
+              borderRadius: BorderRadius.circular(22),
+              border: primary ? null : Border.all(color: border, width: 2),
+              boxShadow: [BoxShadow(color: edge, offset: Offset(0, 4 - dy))],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: primary ? const Color(0x40FFFFFF) : widget.accent,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Icon(
+                    widget.icon,
+                    size: 25,
+                    color: primary ? const Color(0xFF171A18) : Colors.white,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            widget.title,
+                            style: GoogleFonts.fredoka(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                              color: fg,
+                            ),
+                          ),
+                          if (widget.tag != null)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF171A18),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                widget.tag!,
+                                style: GoogleFonts.nunito(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: .4,
+                                  color: const Color(0xFFFFC27A),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        widget.description,
+                        style: GoogleFonts.nunito(
+                          fontSize: 12.5,
+                          height: 1.25,
+                          fontWeight: FontWeight.w700,
+                          color: sub,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(Icons.chevron_right_rounded, color: fg, size: 26),
+              ],
+            ),
           ),
         ),
       ),

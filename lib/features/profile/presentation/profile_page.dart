@@ -182,23 +182,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _confirmLogout() async {
     final shouldLogout = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Save and log out?'),
-        content: const Text(
-          'Your rounds will be saved to your account first. Local history will stay on this device.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(context, true),
-            icon: const Icon(Icons.logout_rounded),
-            label: const Text('Save & log out'),
-          ),
-        ],
-      ),
+      barrierDismissible: false,
+      barrierColor: const Color(0x99171A18),
+      builder: (context) => const _LogoutDialog(),
     );
     if (shouldLogout != true || !mounted) return;
     setState(() => _busy = true);
@@ -534,7 +520,7 @@ class _LogoutButtonState extends State<_LogoutButton> {
     return Semantics(
       button: true,
       enabled: enabled,
-      label: 'Log out. Saves your rounds first.',
+      label: 'Log out and clear local account data.',
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -596,7 +582,7 @@ class _LogoutButtonState extends State<_LogoutButton> {
                           ),
                         ),
                         Text(
-                          'Your rounds are saved first',
+                          'Local account data will be cleared',
                           style: GoogleFonts.nunito(
                             color: sub,
                             fontSize: 12,
@@ -609,6 +595,229 @@ class _LogoutButtonState extends State<_LogoutButton> {
                   Icon(Icons.chevron_right_rounded, color: label, size: 28),
                 ],
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LogoutDialog extends StatelessWidget {
+  const _LogoutDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final edge = dark ? colors.outline : _edge;
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      // Extra top room so the mascot can sit above the card.
+      insetPadding: const EdgeInsets.fromLTRB(20, 80, 20, 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: dark
+                    ? colors.surfaceContainerHighest
+                    : const Color(0xFFFFFEFA),
+                borderRadius: BorderRadius.circular(32),
+                border: Border.all(color: edge, width: 2),
+                boxShadow: [BoxShadow(color: edge, offset: const Offset(0, 5))],
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 68, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Log out?',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.fredoka(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w700,
+                        color: colors.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Account data and game history will be removed from this device. Successfully synced history will remain in your account.',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.nunito(
+                        fontSize: 13.5,
+                        height: 1.3,
+                        fontWeight: FontWeight.w700,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _DialogButton(
+                            label: 'Cancel',
+                            fill: colors.surface,
+                            edge: edge,
+                            border: edge,
+                            foreground: colors.onSurface,
+                            onTap: () => Navigator.pop(context, false),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _DialogButton(
+                            label: 'Log out',
+                            fill: _loss,
+                            edge: const Color(0xFFB23A30),
+                            foreground: Colors.white,
+                            icon: Icons.logout_outlined,
+                            onTap: () => Navigator.pop(context, true),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            // Mascot waving goodbye over the top edge.
+            Positioned(
+              top: -70,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: NrMascot(
+                  pose: NrPose.wave,
+                  size: 128,
+                  semanticLabel: 'NumRiddle mascot waving goodbye',
+                ),
+              ),
+            ),
+            // Close button, top right. Same result as Cancel.
+            Positioned(
+              top: 6,
+              right: 6,
+              child: Semantics(
+                button: true,
+                label: 'Close',
+                excludeSemantics: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.pop(context, false),
+                  child: SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Center(
+                      child: Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: colors.surface,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: edge, width: 2),
+                          boxShadow: [
+                            BoxShadow(color: edge, offset: const Offset(0, 3)),
+                          ],
+                        ),
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 22,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tactile 3D dialog button, same press behaviour as the game buttons.
+class _DialogButton extends StatefulWidget {
+  const _DialogButton({
+    required this.label,
+    required this.fill,
+    required this.edge,
+    required this.foreground,
+    required this.onTap,
+    this.icon,
+    this.border,
+  });
+
+  final String label;
+  final IconData? icon;
+  final Color fill;
+  final Color edge;
+  final Color foreground;
+  final Color? border;
+  final VoidCallback onTap;
+
+  @override
+  State<_DialogButton> createState() => _DialogButtonState();
+}
+
+class _DialogButtonState extends State<_DialogButton> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final dy = _down ? 3.0 : 0.0;
+    return Semantics(
+      button: true,
+      label: widget.label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapUp: (_) => setState(() => _down = false),
+        onTapCancel: () => setState(() => _down = false),
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: AnimatedContainer(
+            duration: Duration(milliseconds: reduce ? 0 : 80),
+            height: 54,
+            transform: Matrix4.translationValues(0, dy, 0),
+            decoration: BoxDecoration(
+              color: widget.fill,
+              borderRadius: BorderRadius.circular(18),
+              border: widget.border == null
+                  ? null
+                  : Border.all(color: widget.border!, width: 2),
+              boxShadow: [
+                BoxShadow(color: widget.edge, offset: Offset(0, 4 - dy)),
+              ],
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (widget.icon != null) ...[
+                  Icon(widget.icon, color: widget.foreground, size: 22),
+                  const SizedBox(width: 8),
+                ],
+                Text(
+                  widget.label,
+                  style: GoogleFonts.fredoka(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                    color: widget.foreground,
+                  ),
+                ),
+              ],
             ),
           ),
         ),

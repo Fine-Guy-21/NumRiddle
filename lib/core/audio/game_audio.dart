@@ -9,6 +9,9 @@ class GameAudio {
   static const String _musicAsset = 'audios/music_bach_prelude_loop.mp3';
   // The MP3 is mastered louder than the WAV. Use .12 if you switch to the WAV.
   static const double _musicVolume = .05;
+  static final AudioContext _effectsAudioContext = AudioContext(
+    android: const AudioContextAndroid(audioFocus: AndroidAudioFocus.none),
+  );
 
   static const Map<GameSound, String> _files = {
     GameSound.button: 'sfx_button.wav',
@@ -34,10 +37,11 @@ class GameAudio {
     final pools = <GameSound, AudioPool>{};
     for (final entry in _files.entries) {
       try {
-        pools[entry.key] = await AudioPool.createFromAsset(
-          path: 'audios/${entry.value}',
+        pools[entry.key] = await AudioPool.create(
+          source: AssetSource('audios/${entry.value}'),
           minPlayers: entry.key == GameSound.key ? _poolSize : 2,
           maxPlayers: _poolSize,
+          audioContext: _effectsAudioContext,
         );
       } on MissingPluginException {
         _unavailable = true;

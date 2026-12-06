@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NumRiddle</string>
-    <string name="facebook_app_id">REPLACE_WITH_FACEBOOK_APP_ID</string>
-    <string name="facebook_client_token">REPLACE_WITH_FACEBOOK_CLIENT_TOKEN</string>
-    <string name="fb_login_protocol_scheme">fbREPLACE_WITH_FACEBOOK_APP_ID</string>
+    <string name="facebook_app_id">1699627585542792</string>
+    <string name="facebook_client_token">bdb670092046f696749cca80ed2f4910</string>
+    <string name="fb_login_protocol_scheme">ea9e34b88a332d9f5fd4425d7a7e6f6c</string>
 </resources>
