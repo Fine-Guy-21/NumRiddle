@@ -208,7 +208,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
             _InstructionSection(
               title: 'Read the clues',
               description: widget.mode == FeedbackMode.logicGuess
-                  ? 'Green tells you how many digits are in the right spot. Orange tells you how many digits from your guess are in the code, including the green ones.'
+                  ? 'Green counts digits in the right spot. Orange counts digits in the code but in the wrong spot; green digits are not counted again.'
                   : 'Each tile gives a clue: green is the right digit in the right spot, orange is in the code but in another spot, and grey is not in the code.',
             ),
             _InstructionSection(
@@ -680,7 +680,7 @@ class _LogicAttempt extends _Attempt {
   @override
   int get exactCount => feedback.exact;
   @override
-  int get misplacedCount => feedback.existing - feedback.exact;
+  int get misplacedCount => feedback.misplaced;
 }
 
 class _ColorAttempt extends _Attempt {
@@ -766,7 +766,7 @@ class _FeedbackLegend extends StatelessWidget {
           ]
         : const [
             (Color(0xFF2E9F78), 'right place'),
-            (Color(0xFFEF7045), 'existing numbers'),
+            (Color(0xFFEF7045), 'misplaced'),
           ];
     final labelColor = theme.brightness == Brightness.dark
         ? theme.colorScheme.onSurfaceVariant
@@ -907,7 +907,7 @@ class _AttemptRow extends StatelessWidget {
                   const SizedBox(width: 8),
                   _Count(
                     color: const Color(0xFFEF7045),
-                    value: attempt.exactCount + attempt.misplacedCount,
+                    value: attempt.misplacedCount,
                   ),
                 ],
               ),

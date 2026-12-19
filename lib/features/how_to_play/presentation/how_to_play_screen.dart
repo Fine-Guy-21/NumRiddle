@@ -169,7 +169,7 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
                 color: _orange,
                 value: '2',
                 title: 'Orange number',
-                body: 'How many of your digits exist anywhere in the code. Green ones count too.',
+                body: 'How many guessed digits are in the code but in the wrong spot. Green ones do not count.',
               ),
             ),
           ],
@@ -178,7 +178,7 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
         const _Callout(
           color: _logic,
           icon: Icons.calculate_rounded,
-          text: 'Orange minus green = digits that are in the code but in the wrong spot.',
+          text: 'Orange counts only correct digits in the wrong spot. Green matches are not counted again.',
         ),
         _section(context, 'Watch it work'),
         const _SecretCard(secret: '1234'),
@@ -187,10 +187,13 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
           round: 1,
           accent: _logic,
           guess: _GuessRow('1378'),
-          result: _CountPair(green: 1, orange: 2),
+          result: _CountPair(green: 1, orange: 1),
           notes: [
             (_green, '1 is in the right spot, so green shows 1.'),
-            (_orange, '1 and 3 are in the code, so orange shows 2.'),
+            (
+              _orange,
+              '3 is in the code but in the wrong spot, so orange shows 1.',
+            ),
           ],
         ),
         const _ExampleCard(
@@ -222,11 +225,11 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
           round: 4,
           accent: _logic,
           guess: _GuessRow('1234'),
-          result: _CountPair(green: 4, orange: 4),
+          result: _CountPair(green: 4, orange: 0),
           notes: [
             (
               _gold,
-              'Both numbers hit 4. Every digit is in its right spot. Code cracked!',
+              'Green is 4 and orange is 0. Every digit is in its right spot. Code cracked!',
             ),
           ],
         ),
@@ -234,9 +237,9 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
         const _TipsCard(
           accent: _logic,
           tips: [
-            'Orange minus green tells you how many digits are right but misplaced.',
+            'Orange counts only misplaced digits; green matches are separate.',
             'Green 0 and orange 0? You just eliminated four digits in one guess.',
-            'Orange 4 means you hold the right four digits. Only the order is left.',
+            'Orange 4 means all four digits are in the code but in the wrong spots.',
             'Change one digit at a time to learn which digit does what.',
           ],
         ),
