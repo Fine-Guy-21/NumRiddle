@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
-
+import 'package:numriddle/core/theme/numriddle_mode_icons.dart';
 import 'package:numriddle/core/audio/game_audio.dart';
 import 'package:numriddle/core/router/route_names.dart';
 import 'package:numriddle/core/theme/numriddle_widgets.dart';
@@ -139,18 +139,7 @@ class HomeScreen extends ConsumerWidget {
                 color: colors.onSurface,
               ),
             ),
-            const SizedBox(height: 12),
-            _ModeCard(
-              key: const ValueKey('mode_logic'),
-              title: 'Logic Guess',
-              detail: 'Count clues. Think it through.',
-              attempts: '10 tries',
-              clueType: 'number clues',
-              icon: Icons.lightbulb_outline_rounded,
-              color: const Color(0xFF4F6FE8),
-              onTapDown: () => _menuFeedback(context, ref),
-              onTap: () => _startGame(context, FeedbackMode.logicGuess),
-            ),
+
             const SizedBox(height: 14),
             _ModeCard(
               key: const ValueKey('mode_color'),
@@ -158,10 +147,24 @@ class HomeScreen extends ConsumerWidget {
               detail: 'Color clues for every digit.',
               attempts: '8 tries',
               clueType: 'color clues',
-              icon: Icons.palette_outlined,
+              icon: NrModeIcon.color,
+              tilt: 3,
               color: const Color(0xFFD8478F),
               onTapDown: () => _menuFeedback(context, ref),
               onTap: () => _startGame(context, FeedbackMode.colorMatch),
+            ),
+            const SizedBox(height: 12),
+            _ModeCard(
+              key: const ValueKey('mode_logic'),
+              title: 'Logic Guess',
+              detail: 'Count clues. Think it through.',
+              attempts: '10 tries',
+              clueType: 'number clues',
+              icon: NrModeIcon.logic,
+              tilt: -4,
+              color: const Color.fromARGB(255, 239, 134, 22),
+              onTapDown: () => _menuFeedback(context, ref),
+              onTap: () => _startGame(context, FeedbackMode.logicGuess),
             ),
             const SizedBox(height: 14),
             _ModeCard(
@@ -170,7 +173,8 @@ class HomeScreen extends ConsumerWidget {
               detail: 'Create a room or join a friend.',
               attempts: '2 players',
               clueType: 'online duel',
-              icon: Icons.people_alt_rounded,
+              icon: NrModeIcon.friends,
+              tilt: -3,
               color: const Color(0xFF8052E5),
               onTapDown: () => _menuFeedback(context, ref),
               onTap: () => _openMultiplayer(context, ref),
@@ -279,7 +283,7 @@ class _HomeHero extends StatelessWidget {
   );
 }
 
-class _ModeCard extends StatelessWidget {
+class _ModeCard extends StatefulWidget {
   const _ModeCard({
     super.key,
     required this.title,
@@ -289,6 +293,7 @@ class _ModeCard extends StatelessWidget {
     required this.icon,
     required this.color,
     required this.onTap,
+    this.tilt = -4,
     this.onTapDown,
   });
 
@@ -296,21 +301,40 @@ class _ModeCard extends StatelessWidget {
   final String detail;
   final String attempts;
   final String clueType;
-  final IconData icon;
+  final NrModeIcon icon;
   final Color color;
+  final double tilt;
   final VoidCallback onTap;
   final VoidCallback? onTapDown;
+
+  @override
+  State<_ModeCard> createState() => _ModeCardState();
+}
+
+class _ModeCardState extends State<_ModeCard> {
+  bool _down = false;
+
+  void _set(bool value) {
+    if (_down != value) setState(() => _down = value);
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final color = widget.color;
     return Semantics(
       button: true,
-      label: '$title. $detail $attempts, $clueType.',
+      label:
+          '${widget.title}. ${widget.detail} ${widget.attempts}, ${widget.clueType}.',
       child: GestureDetector(
-        onTapDown: onTapDown == null ? null : (_) => onTapDown!.call(),
-        onTap: onTap,
+        onTapDown: (_) {
+          _set(true);
+          widget.onTapDown?.call();
+        },
+        onTapUp: (_) => _set(false),
+        onTapCancel: () => _set(false),
+        onTap: widget.onTap,
         child: Container(
           constraints: const BoxConstraints(minHeight: 128),
           clipBehavior: Clip.antiAlias,
@@ -345,28 +369,14 @@ class _ModeCard extends StatelessWidget {
                   vertical: 12,
                 ),
                 child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+
                   children: [
-                    Container(
-                      width: 68,
-                      height: 68,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            color,
-                            Color.lerp(color, Colors.black, .12)!,
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(21),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Color.lerp(color, Colors.black, .42)!,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Icon(icon, size: 34, color: Colors.white),
+                    NrModeSticker(
+                      icon: widget.icon,
+                      color: color,
+                      tilt: widget.tilt,
+                      active: _down,
                     ),
                     const SizedBox(width: 13),
                     Expanded(
@@ -375,22 +385,22 @@ class _ModeCard extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Text(
-                            title,
+                            widget.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.fredoka(
-                              fontSize: 23,
+                              fontSize: 21,
                               fontWeight: FontWeight.w700,
                               color: colors.onSurface,
                             ),
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            detail,
+                            widget.detail,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.nunito(
-                              fontSize: 13,
+                              fontSize: 12,
                               fontWeight: FontWeight.w700,
                               color: colors.onSurfaceVariant,
                             ),
@@ -400,33 +410,33 @@ class _ModeCard extends StatelessWidget {
                             spacing: 6,
                             runSpacing: 4,
                             children: [
-                              _InfoPill(attempts),
-                              _InfoPill(clueType),
+                              _InfoPill(widget.attempts),
+                              _InfoPill(widget.clueType),
                             ],
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Color.lerp(color, Colors.black, .4)!,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.chevron_right_rounded,
-                        color: Colors.white,
-                        size: 32,
-                      ),
-                    ),
+                    // const SizedBox(width: 8),
+                    // Container(
+                    //   width: 42,
+                    //   height: 42,
+                    //   decoration: BoxDecoration(
+                    //     color: color,
+                    //     shape: BoxShape.circle,
+                    //     boxShadow: [
+                    //       BoxShadow(
+                    //         color: Color.lerp(color, Colors.black, .4)!,
+                    //         offset: const Offset(0, 4),
+                    //       ),
+                    //     ],
+                    //   ),
+                    //   child: const Icon(
+                    //     Icons.chevron_right_rounded,
+                    //     color: Colors.white,
+                    //     size: 32,
+                    //   ),
+                    // ),
                   ],
                 ),
               ),

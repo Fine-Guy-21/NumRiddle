@@ -1,15 +1,19 @@
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:numriddle/core/theme/numriddle_mode_icons.dart';
 import 'package:numriddle/core/theme/numriddle_widgets.dart';
 import 'package:numriddle/domain/entities/feedback_mode.dart';
 
 const _logic = Color(0xFF4F6FE8);
 const _color = Color(0xFFD8478F);
+const _multiplayer = Color(0xFF8052E5);
 const _green = Color(0xFF2E9F78);
 const _orange = Color(0xFFEF7045);
 const _gray = Color(0xFFC9C6BC);
 const _gold = Color(0xFFF5B521);
 const _edge = Color(0xFFE5DDC9);
+
+enum _GuideMode { logicGuess, colorMatch, multiplayer }
 
 class HowToPlayScreen extends StatefulWidget {
   const HowToPlayScreen({this.onStart, this.onTapDown, super.key});
@@ -25,9 +29,12 @@ class HowToPlayScreen extends StatefulWidget {
 }
 
 class _HowToPlayScreenState extends State<HowToPlayScreen> {
-  FeedbackMode _mode = FeedbackMode.logicGuess;
-  bool get _isLogic => _mode == FeedbackMode.logicGuess;
-  Color get _accent => _isLogic ? _logic : _color;
+  _GuideMode _mode = _GuideMode.logicGuess;
+  Color get _accent => switch (_mode) {
+    _GuideMode.logicGuess => _logic,
+    _GuideMode.colorMatch => _color,
+    _GuideMode.multiplayer => _multiplayer,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +79,7 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'Pick a style and learn its clues. Each one is a different kind of puzzle.',
+                          'Choose a solo mode or learn how to challenge a friend.',
                           style: GoogleFonts.nunito(
                             color: colors.onSurfaceVariant,
                             fontSize: 15,
@@ -117,7 +124,11 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
               ),
               child: KeyedSubtree(
                 key: ValueKey(_mode),
-                child: _isLogic ? _logicGuide(context) : _colorGuide(context),
+                child: switch (_mode) {
+                  _GuideMode.logicGuess => _logicGuide(context),
+                  _GuideMode.colorMatch => _colorGuide(context),
+                  _GuideMode.multiplayer => _multiplayerGuide(context),
+                },
               ),
             ),
           ],
@@ -135,6 +146,10 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
         _mission(
           context,
           'A secret code is hiding: four different digits from 1 to 9. You have $tries tries. After every guess, two numbers tell you how close you are.',
+          tries: tries,
+          triesLabel: '$tries tries to crack it',
+          icon: NrModeIcon.logic,
+          accent: _logic,
         ),
         _section(context, 'The two clue numbers'),
         const Row(
@@ -239,6 +254,10 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
         _mission(
           context,
           'A secret code is hiding: four different digits from 1 to 9. You have $tries tries. Every digit you guess gets its own colored tile, so you get a clue for each position.',
+          tries: tries,
+          triesLabel: '$tries tries to crack it',
+          icon: NrModeIcon.color,
+          accent: _color,
         ),
         _section(context, 'The three tiles'),
         Container(
@@ -340,10 +359,63 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
     );
   }
 
+  // ======================================================= MULTIPLAYER guide
+  Widget _multiplayerGuide(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _mission(
+        context,
+        'Create a room and share its code, or join a friend. Each player secretly chooses four different digits from 1 to 9.',
+        tries: 10,
+        triesLabel: '10 guesses per player',
+        icon: NrModeIcon.friends,
+        accent: _multiplayer,
+      ),
+      _section(context, 'Read the clues'),
+      const _Callout(
+        color: _multiplayer,
+        icon: Icons.compare_arrows_rounded,
+        text: 'Green counts digits in the correct spot. Orange counts digits in the code but in the wrong spot.',
+      ),
+      const SizedBox(height: 12),
+      const _SecretCard(secret: '1234'),
+      const SizedBox(height: 12),
+      const _ExampleCard(
+        round: 1,
+        accent: _multiplayer,
+        guess: _GuessRow('1263'),
+        result: _CountPair(green: 2, orange: 1),
+        notes: [
+          (_green, '1 and 2 are in the correct spots, so green shows 2.'),
+          (
+            _orange,
+            '3 is in the secret but in the wrong spot, so orange shows 1.',
+          ),
+        ],
+      ),
+      _section(context, 'Take turns and win'),
+      const _TipsCard(
+        accent: _multiplayer,
+        tips: [
+          'Take turns guessing your opponent’s secret. You can guess only on your turn.',
+          'Each turn lasts 30 seconds. If time runs out, the turn passes automatically.',
+          'The first player to crack the other secret wins. If both players use all 10 guesses without solving it, the duel is a draw.',
+        ],
+      ),
+      _cta(),
+    ],
+  );
+
   // ----------------------------------------------------------- shared bits
-  Widget _mission(BuildContext context, String body) {
+  Widget _mission(
+    BuildContext context,
+    String body, {
+    required int tries,
+    required String triesLabel,
+    required NrModeIcon icon,
+    required Color accent,
+  }) {
     final colors = Theme.of(context).colorScheme;
-    final tries = _mode.maxAttempts;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: _cardDecoration(context),
@@ -352,12 +424,7 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
         children: [
           Row(
             children: [
-              _IconChip(
-                icon: _isLogic
-                    ? Icons.lightbulb_outline_rounded
-                    : Icons.palette_outlined,
-                color: _accent,
-              ),
+              NrModeSticker(icon: icon, color: accent, size: 42, tilt: 0),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
@@ -390,7 +457,7 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
                   height: 8,
                   margin: EdgeInsets.only(right: i == tries - 1 ? 0 : 5),
                   decoration: BoxDecoration(
-                    color: _accent,
+                    color: accent,
                     borderRadius: BorderRadius.circular(5),
                   ),
                 ),
@@ -399,9 +466,9 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            '$tries tries to crack it',
+            triesLabel,
             style: GoogleFonts.nunito(
-              color: _accent,
+              color: accent,
               fontSize: 12,
               fontWeight: FontWeight.w900,
             ),
@@ -421,14 +488,19 @@ class _HowToPlayScreenState extends State<HowToPlayScreen> {
 
   Widget _cta() {
     final onStart = widget.onStart;
-    if (onStart == null) return const SizedBox.shrink();
+    final mode = switch (_mode) {
+      _GuideMode.logicGuess => FeedbackMode.logicGuess,
+      _GuideMode.colorMatch => FeedbackMode.colorMatch,
+      _GuideMode.multiplayer => null,
+    };
+    if (onStart == null || mode == null) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 22),
       child: NrButton(
-        label: 'Play ${_mode.label}',
+        label: 'Play ${mode.label}',
         icon: Icons.play_arrow_rounded,
         onTapDown: widget.onTapDown,
-        onPressed: () => onStart(_mode),
+        onPressed: () => onStart(mode),
       ),
     );
   }
@@ -441,8 +513,8 @@ class _ModeSwitch extends StatelessWidget {
     required this.onChanged,
     this.onTapDown,
   });
-  final FeedbackMode mode;
-  final ValueChanged<FeedbackMode> onChanged;
+  final _GuideMode mode;
+  final ValueChanged<_GuideMode> onChanged;
   final VoidCallback? onTapDown;
 
   @override
@@ -451,24 +523,36 @@ class _ModeSwitch extends StatelessWidget {
       Expanded(
         child: _ModeTab(
           label: 'Logic Guess',
-          sub: 'Count clues',
-          icon: Icons.lightbulb_outline_rounded,
+          sub: 'Counts',
+          icon: NrModeIcon.logic,
           color: _logic,
-          selected: mode == FeedbackMode.logicGuess,
+          selected: mode == _GuideMode.logicGuess,
           onTapDown: onTapDown,
-          onTap: () => onChanged(FeedbackMode.logicGuess),
+          onTap: () => onChanged(_GuideMode.logicGuess),
         ),
       ),
       const SizedBox(width: 10),
       Expanded(
         child: _ModeTab(
           label: 'Color Match',
-          sub: 'Color clues',
-          icon: Icons.palette_outlined,
+          sub: 'Tiles',
+          icon: NrModeIcon.color,
           color: _color,
-          selected: mode == FeedbackMode.colorMatch,
+          selected: mode == _GuideMode.colorMatch,
           onTapDown: onTapDown,
-          onTap: () => onChanged(FeedbackMode.colorMatch),
+          onTap: () => onChanged(_GuideMode.colorMatch),
+        ),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: _ModeTab(
+          label: 'Multiplayer',
+          sub: 'Duel',
+          icon: NrModeIcon.friends,
+          color: _multiplayer,
+          selected: mode == _GuideMode.multiplayer,
+          onTapDown: onTapDown,
+          onTap: () => onChanged(_GuideMode.multiplayer),
         ),
       ),
     ],
@@ -487,7 +571,7 @@ class _ModeTab extends StatelessWidget {
   });
   final String label;
   final String sub;
-  final IconData icon;
+  final NrModeIcon icon;
   final Color color;
   final bool selected;
   final VoidCallback onTap;
@@ -511,7 +595,7 @@ class _ModeTab extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 4),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 180),
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
               decoration: BoxDecoration(
                 gradient: selected
                     ? LinearGradient(
@@ -532,44 +616,31 @@ class _ModeTab extends StatelessWidget {
                   ),
                 ],
               ),
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: selected ? const Color(0x33FFFFFF) : color,
-                      borderRadius: BorderRadius.circular(13),
+                  NrModeSticker(icon: icon, color: color, size: 40, tilt: 0),
+                  const SizedBox(height: 6),
+                  Text(
+                    label,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.fredoka(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.05,
+                      color: selected ? Colors.white : colors.onSurface,
                     ),
-                    child: Icon(icon, color: Colors.white, size: 22),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.fredoka(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: selected ? Colors.white : colors.onSurface,
-                          ),
-                        ),
-                        Text(
-                          sub,
-                          maxLines: 1,
-                          style: GoogleFonts.nunito(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            color: selected
-                                ? const Color(0xCCFFFFFF)
-                                : colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
+                  Text(
+                    sub,
+                    maxLines: 1,
+                    style: GoogleFonts.nunito(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: selected
+                          ? const Color(0xCCFFFFFF)
+                          : colors.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -583,22 +654,6 @@ class _ModeTab extends StatelessWidget {
 }
 
 // ============================================================ guide pieces
-class _IconChip extends StatelessWidget {
-  const _IconChip({required this.icon, required this.color});
-  final IconData icon;
-  final Color color;
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 42,
-    height: 42,
-    decoration: BoxDecoration(
-      color: color,
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: Icon(icon, color: Colors.white, size: 24),
-  );
-}
-
 class _Pill extends StatelessWidget {
   const _Pill(this.text);
   final String text;

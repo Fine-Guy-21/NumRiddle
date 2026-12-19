@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
-
+import 'package:numriddle/core/theme/numriddle_mode_icons.dart';
 import 'package:numriddle/core/router/route_names.dart';
 import 'package:numriddle/core/theme/numriddle_colors.dart';
 import 'package:numriddle/core/theme/numriddle_widgets.dart';
@@ -383,41 +383,21 @@ class _CreateCardState extends State<_CreateCard> {
               child: Row(
                 children: [
                   const SizedBox(width: 15),
-                  Container(
-                    width: 60,
-                    height: 60,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          accent,
-                          Color.lerp(accent, Colors.black, 0.14)!,
-                        ],
-                      ),
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Color.lerp(accent, Colors.black, 0.42)!,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
+                  NrModeSticker(
+                    icon: NrModeIcon.createRoom,
+                    color: accent,
+                    size: 60,
+                    tilt: -4,
+                    active: _down,
                     child: widget.loading
-                        ? const Center(
-                            child: SizedBox.square(
-                              dimension: 22,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.4,
-                                color: Colors.white,
-                              ),
+                        ? const SizedBox.square(
+                            dimension: 24,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.6,
+                              color: Colors.white,
                             ),
                           )
-                        : const Icon(
-                            Icons.group_add_rounded,
-                            color: Colors.white,
-                            size: 30,
-                          ),
+                        : null,
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -448,26 +428,6 @@ class _CreateCardState extends State<_CreateCard> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: accent,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Color.lerp(accent, Colors.black, 0.4)!,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: const Icon(
-                      Icons.chevron_right_rounded,
-                      color: Colors.white,
-                      size: 30,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
                 ],
               ),
             ),
@@ -514,18 +474,11 @@ class _JoinCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: _amberDeep,
-                  borderRadius: BorderRadius.circular(15),
-                ),
-                child: const Icon(
-                  Icons.key_rounded,
-                  color: Colors.white,
-                  size: 24,
-                ),
+              const NrModeSticker(
+                icon: NrModeIcon.joinRoom,
+                color: _amberDeep,
+                size: 52,
+                tilt: 3,
               ),
               const SizedBox(width: 12),
               Expanded(
