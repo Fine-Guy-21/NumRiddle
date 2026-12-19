@@ -1,29 +1,56 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:numriddle/app/theme/numriddle_widgets.dart';
-import 'package:numriddle/shared/domain/feedback_mode.dart';
 
-class HomeScreen extends StatelessWidget {
-  const HomeScreen({
-    required this.onStart,
-    required this.onRules,
-    required this.onMultiplayer,
-    required this.onProfile,
-    this.avatarUrl,
-    this.onButtonTapDown,
-    super.key,
-  });
+import 'package:numriddle/core/audio/game_audio.dart';
+import 'package:numriddle/core/router/route_names.dart';
+import 'package:numriddle/core/theme/numriddle_widgets.dart';
+import 'package:numriddle/core/widgets/error_snackbar.dart';
+import 'package:numriddle/domain/entities/feedback_mode.dart';
+import 'package:numriddle/features/auth/application/session_controller.dart';
 
-  final ValueChanged<FeedbackMode> onStart;
-  final VoidCallback onRules;
-  final VoidCallback onMultiplayer;
-  final VoidCallback onProfile;
-  final String? avatarUrl;
-  final VoidCallback? onButtonTapDown;
+class HomeScreen extends ConsumerWidget {
+  static const routeName = RouteNames.play;
+  const HomeScreen({super.key});
+
+  // void _feedback(WidgetRef ref) {
+  //   final session = ref.read(sessionControllerProvider);
+  //   final settings = ref.read(gameAudioProvider);
+  //   if (settings.hashCode > 0) {
+  //     // Read settings via provider below in _feedbackSound.
+  //   }
+  //   // Actual sound/haptics handled by provider lookup in caller
+  //   // because HomeScreen is stateless. See _menuFeedback below.
+  // }
+
+  void _menuFeedback(BuildContext context, WidgetRef ref) {
+    // Audio + haptics come from settings + audio providers.
+    final audio = ref.read(gameAudioProvider);
+    // Haptics/sound state checked by the audio provider's `_enabled` flag.
+    audio.play(GameSound.button);
+    // Haptics gated by settings — read via provider in build below if needed.
+  }
+
+  void _startGame(BuildContext context, FeedbackMode mode) {
+    context.push(RouteNames.gamePathFor(mode.name));
+  }
+
+  void _openMultiplayer(BuildContext context, WidgetRef ref) {
+    final session = ref.read(sessionControllerProvider);
+    if (!session.isAccountMode) {
+      showMessageSnackBar(context, 'Connect with Google to play online.');
+      return;
+    }
+    context.push(RouteNames.multiplayerPath);
+  }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final colors = Theme.of(context).colorScheme;
+    final session = ref.watch(sessionControllerProvider);
+    final avatarUrl = session.avatarUrl;
+
     return Stack(
       children: [
         const Positioned.fill(child: CustomPaint(painter: _HomeGridPainter())),
@@ -51,9 +78,9 @@ class HomeScreen extends StatelessWidget {
                                 : const Color(0xFF171A18),
                           ),
                         ),
-                        TextSpan(
+                        const TextSpan(
                           text: 'Riddle',
-                          style: const TextStyle(color: Color(0xFFED713E)),
+                          style: TextStyle(color: Color(0xFFED713E)),
                         ),
                       ],
                     ),
@@ -64,13 +91,12 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
                 Listener(
-                  onPointerDown: (_) => onButtonTapDown?.call(),
+                  onPointerDown: (_) => _menuFeedback(context, ref),
                   child: IconButton(
                     tooltip: 'Open profile',
-                    onPressed: onProfile,
+                    onPressed: () => context.go(RouteNames.profilePath),
                     style: IconButton.styleFrom(
                       padding: EdgeInsets.zero,
-
                       fixedSize: const Size.square(50),
                       backgroundColor: colors.primaryContainer,
                       shape: const CircleBorder(),
@@ -85,7 +111,7 @@ class HomeScreen extends StatelessWidget {
                             )
                           : ClipOval(
                               child: Image.network(
-                                avatarUrl!,
+                                avatarUrl,
                                 width: 50,
                                 height: 50,
                                 cacheWidth: 50,
@@ -122,8 +148,8 @@ class HomeScreen extends StatelessWidget {
               clueType: 'number clues',
               icon: Icons.lightbulb_outline_rounded,
               color: const Color(0xFF4F6FE8),
-              onTapDown: onButtonTapDown,
-              onTap: () => onStart(FeedbackMode.logicGuess),
+              onTapDown: () => _menuFeedback(context, ref),
+              onTap: () => _startGame(context, FeedbackMode.logicGuess),
             ),
             const SizedBox(height: 14),
             _ModeCard(
@@ -134,11 +160,11 @@ class HomeScreen extends StatelessWidget {
               clueType: 'color clues',
               icon: Icons.palette_outlined,
               color: const Color(0xFFD8478F),
-              onTapDown: onButtonTapDown,
-              onTap: () => onStart(FeedbackMode.colorMatch),
+              onTapDown: () => _menuFeedback(context, ref),
+              onTap: () => _startGame(context, FeedbackMode.colorMatch),
             ),
             const SizedBox(height: 14),
-            _ComingSoonCard(onTap: onMultiplayer),
+            _ComingSoonCard(onTap: () => _openMultiplayer(context, ref)),
           ],
         ),
       ],
@@ -163,10 +189,10 @@ class _HomeHero extends StatelessWidget {
     child: Stack(
       children: [
         const Positioned.fill(child: CustomPaint(painter: _HeroGridPainter())),
-        Align(
-          alignment: const Alignment(.70, .2),
+        const Align(
+          alignment: Alignment(.70, .2),
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 10),
+            padding: EdgeInsets.only(bottom: 10),
             child: NrMascot(
               pose: NrPose.wave,
               size: 160,
@@ -276,7 +302,7 @@ class _ModeCard extends StatelessWidget {
         onTapDown: onTapDown == null ? null : (_) => onTapDown!.call(),
         onTap: onTap,
         child: Container(
-          height: 168,
+          height: 128,
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: dark ? colors.surfaceContainerHighest : Colors.white,
@@ -430,7 +456,6 @@ class _InfoPill extends StatelessWidget {
 
 class _ComingSoonCard extends StatelessWidget {
   const _ComingSoonCard({required this.onTap});
-
   final VoidCallback onTap;
 
   @override
@@ -516,44 +541,11 @@ class _ComingSoonCard extends StatelessWidget {
   }
 }
 
-/* class _HeroGridPainter extends CustomPainter {
-  const _HeroGridPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final grid = Paint()
-      ..color = const Color(0x16FFFFFF)
-      ..strokeWidth = 1;
-    for (double x = 0; x <= size.width; x += 38) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
-    }
-    for (double y = 0; y <= size.height; y += 38) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-    final glowCenter = Offset(size.width * .74, size.height * .56);
-    final glowRadius = size.height * .66;
-    canvas.drawCircle(
-      glowCenter,
-      glowRadius,
-      Paint()
-        ..shader = const RadialGradient(
-          colors: [Color(0x804F382B), Color(0x003D2B27)],
-          stops: [0, 1],
-        ).createShader(Rect.fromCircle(center: glowCenter, radius: glowRadius)),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_HeroGridPainter oldDelegate) => false;
-}
- */
-
 class _HeroGridPainter extends CustomPainter {
   const _HeroGridPainter();
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Grid (unchanged)
     final grid = Paint()
       ..color = const Color(0x16FFFFFF)
       ..strokeWidth = 1;
@@ -563,8 +555,6 @@ class _HeroGridPainter extends CustomPainter {
     for (double y = 0; y <= size.height; y += 38) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
-
-    // Glow: wide amber halo behind the mascot
     final glowCenter = Offset(size.width * .74, size.height * .52);
     final glowRadius = size.height * .74;
     canvas.drawCircle(
@@ -576,8 +566,6 @@ class _HeroGridPainter extends CustomPainter {
           stops: [0, .45, 1],
         ).createShader(Rect.fromCircle(center: glowCenter, radius: glowRadius)),
     );
-
-    // Glow: small hot core so the mascot looks lit from behind
     final coreRadius = glowRadius * .42;
     canvas.drawCircle(
       glowCenter,

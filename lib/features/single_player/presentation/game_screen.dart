@@ -1,36 +1,41 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:numriddle/app/theme/numriddle_confirmation_dialog.dart';
-import 'package:numriddle/app/theme/numriddle_widgets.dart';
-import 'package:numriddle/core/audio/game_audio.dart';
-import 'package:numriddle/features/single_player/domain/engine/guess_engine.dart';
-import 'package:numriddle/features/single_player/presentation/result_screen.dart';
-import 'package:numriddle/shared/domain/feedback_mode.dart';
-import 'package:numriddle/shared/domain/game_record.dart';
+import 'package:material_ui/material_ui.dart';
 
-class GameScreen extends StatefulWidget {
-  const GameScreen({
-    required this.mode,
-    required this.onFinished,
-    required this.sound,
-    required this.haptics,
-    this.audio,
-    super.key,
-  });
+import 'package:numriddle/core/audio/game_audio.dart';
+import 'package:numriddle/core/router/route_names.dart';
+import 'package:numriddle/core/theme/numriddle_widgets.dart';
+import 'package:numriddle/core/widgets/dialogs/nr_confirmation_dialog.dart';
+import 'package:numriddle/domain/entities/feedback_mode.dart';
+import 'package:numriddle/domain/entities/game_record.dart';
+import 'package:numriddle/domain/services/color_match_engine.dart';
+import 'package:numriddle/domain/services/guess_engine.dart';
+import 'package:numriddle/domain/services/logic_guess_engine.dart';
+import 'package:numriddle/features/auth/application/session_controller.dart';
+import 'package:numriddle/features/profile/application/records_controller.dart';
+import 'package:numriddle/features/profile/application/sync_controller.dart';
+import 'package:numriddle/features/settings/application/settings_controller.dart';
+import 'package:numriddle/features/single_player/presentation/result_screen.dart';
+
+class GameScreen extends ConsumerStatefulWidget {
+  static const routeName = RouteNames.game;
+  const GameScreen({required this.mode, super.key});
   final FeedbackMode mode;
-  final ValueChanged<GameRecord> onFinished;
-  final bool sound;
-  final bool haptics;
-  final GameAudio? audio;
 
   @override
-  State<GameScreen> createState() => _GameScreenState();
+  ConsumerState<GameScreen> createState() => _GameScreenState();
 }
 
-class _GameScreenState extends State<GameScreen> {
+class _GameScreenState extends ConsumerState<GameScreen> {
+  // static final _digits = [
+  //   FilteringTextInputFormatter.allow(RegExp(r'[1-9]')),
+  //   LengthLimitingTextInputFormatter(4),
+  // ];
+
   late String _secret;
   late Stopwatch _watch;
   Timer? _timer;
@@ -73,10 +78,11 @@ class _GameScreenState extends State<GameScreen> {
     GameSound sound = GameSound.key,
     bool strongHaptics = false,
   }) {
-    if (widget.sound && widget.audio != null) {
-      unawaited(widget.audio!.play(sound));
+    final prefs = ref.read(settingsControllerProvider).preferences;
+    if (prefs.sound) {
+      unawaited(ref.read(gameAudioProvider).play(sound));
     }
-    if (widget.haptics && widget.audio != null) {
+    if (prefs.haptics) {
       unawaited(
         strongHaptics
             ? HapticFeedback.mediumImpact()
@@ -96,13 +102,34 @@ class _GameScreenState extends State<GameScreen> {
     setState(() => _input = _input.substring(0, _input.length - 1));
   }
 
+  _Attempt? _evaluate(String guess) {
+    try {
+      return switch (widget.mode) {
+        FeedbackMode.logicGuess => _LogicAttempt(
+          guess,
+          LogicGuessEngine.evaluate(secret: _secret, guess: guess),
+        ),
+        FeedbackMode.colorMatch => _ColorAttempt(
+          guess,
+          ColorMatchEngine.evaluate(secret: _secret, guess: guess),
+        ),
+      };
+    } on FormatException {
+      return null;
+    }
+  }
+
   void _checkTapDown() {
     if (_input.length != 4 || _finished) {
       _tapFeedback(sound: GameSound.button);
       return;
     }
-    final feedback = GuessEngine.evaluate(secret: _secret, guess: _input);
-    final won = feedback.exact == 4;
+    final attempt = _evaluate(_input);
+    if (attempt == null) {
+      _tapFeedback(sound: GameSound.button);
+      return;
+    }
+    final won = attempt.won;
     final lastAttempt = _attempts.length + 1 >= widget.mode.maxAttempts;
     _tapFeedback(
       sound: won
@@ -116,11 +143,11 @@ class _GameScreenState extends State<GameScreen> {
 
   void _submit() {
     if (_input.length != 4 || _finished) return;
-    final feedback = GuessEngine.evaluate(secret: _secret, guess: _input);
-    final won = feedback.exact == 4;
+    final attempt = _evaluate(_input);
+    if (attempt == null) return;
+    final won = attempt.won;
     final lastAttempt = _attempts.length + 1 >= widget.mode.maxAttempts;
     final roundOver = won || lastAttempt;
-    final attempt = _Attempt(_input, feedback);
     final count = _attempts.length + 1;
     setState(() {
       _attempts.add(attempt);
@@ -132,15 +159,27 @@ class _GameScreenState extends State<GameScreen> {
 
     _timer?.cancel();
     _watch.stop();
-    widget.onFinished(
-      GameRecord(
-        mode: widget.mode,
-        won: won,
-        attempts: count,
-        duration: Duration(seconds: _seconds),
-        finishedAt: DateTime.now(),
-      ),
+
+    final record = GameRecord(
+      mode: widget.mode,
+      won: won,
+      attempts: count,
+      duration: Duration(seconds: _seconds),
+      finishedAt: DateTime.now(),
     );
+    unawaited(_persistRecord(record));
+  }
+
+  Future<void> _persistRecord(GameRecord record) async {
+    await ref.read(recordsControllerProvider.notifier).add(record);
+    final session = ref.read(sessionControllerProvider);
+    if (session.isAccountMode && session.isAccountVerified) {
+      try {
+        await ref.read(syncControllerProvider).push([record]);
+      } on Object {
+        // Sync failure — local record stays, next sync will retry.
+      }
+    }
   }
 
   Future<void> _showInstructions() async {
@@ -212,7 +251,13 @@ class _GameScreenState extends State<GameScreen> {
       if (shouldLeave != true || !mounted) return;
       setState(() => _allowPop = true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) Navigator.of(context).pop();
+        if (mounted) {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go(RouteNames.playPath);
+          }
+        }
       });
     } finally {
       _exitConfirmationOpen = false;
@@ -226,19 +271,20 @@ class _GameScreenState extends State<GameScreen> {
     if (_attempts.length < 2) {
       return 'Use the clues from your last guess to narrow down the code.';
     }
-    final latest = _attempts.last.guess;
-    for (final digit in latest.split('')) {
+    final latest = _attempts.last;
+    for (final digit in latest.guess.split('')) {
       if (_attempts
           .take(_attempts.length - 1)
           .any((attempt) => attempt.guess.contains(digit))) {
         return '$digit appears in more than one guess. Try testing a new digit.';
       }
     }
-    final feedback = _attempts.last.feedback;
-    if (feedback.exact > 0) {
-      return '${feedback.exact} digit${feedback.exact == 1 ? '' : 's'} in the right place. Keep those positions.';
+    final exact = latest.exactCount;
+    final misplaced = latest.misplacedCount;
+    if (exact > 0) {
+      return '$exact digit${exact == 1 ? '' : 's'} in the right place. Keep those positions.';
     }
-    if (feedback.present > 0) {
+    if (misplaced > 0) {
       return 'Some digits are in the code. Try moving them to different positions.';
     }
     return 'None of those digits are in the code. Try a fresh set.';
@@ -249,19 +295,22 @@ class _GameScreenState extends State<GameScreen> {
     final colors = Theme.of(context).colorScheme;
     final compact = MediaQuery.sizeOf(context).height < 700;
     if (_finished) {
+      final last = _attempts.last;
       return ResultScreen(
-        won: _attempts.last.feedback.exact == 4,
+        won: last.won,
         secret: _secret,
         attempts: _attempts.length,
         maxAttempts: widget.mode.maxAttempts,
         duration: Duration(seconds: _seconds),
         tip: _coachMessage,
         onMenu: () {
-          Navigator.pop(context);
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go(RouteNames.playPath);
+          }
         },
-        onReplay: () {
-          setState(_newRound);
-        },
+        onReplay: () => setState(_newRound),
         onMenuTapDown: () => _tapFeedback(sound: GameSound.button),
         onReplayTapDown: () => _tapFeedback(sound: GameSound.button),
       );
@@ -393,21 +442,6 @@ class _GameScreenState extends State<GameScreen> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                              // Flexible(
-                              //   child: Text(
-                              //     '4 UNIQUE DIGITS · 1–9',
-                              //     maxLines: 1,
-                              //     overflow: TextOverflow.ellipsis,
-                              //     textAlign: TextAlign.right,
-                              //     style: GoogleFonts.nunito(
-                              //       color: const Color(0xFF626A64),
-                              //       fontSize: compact ? 8 : 10,
-                              //       fontWeight: FontWeight.w800,
-                              //       letterSpacing: compact ? .5 : 1,
-                              //     ),
-                              //   ),
-                              // ),
                             ],
                           ),
                           SizedBox(height: compact ? 5 : 9),
@@ -628,6 +662,40 @@ class _GameScreenState extends State<GameScreen> {
   }
 }
 
+// ------------------------------------------------------------ feedback types
+
+sealed class _Attempt {
+  const _Attempt(this.guess);
+  final String guess;
+  bool get won;
+  int get exactCount;
+  int get misplacedCount;
+}
+
+class _LogicAttempt extends _Attempt {
+  const _LogicAttempt(super.guess, this.feedback);
+  final LogicGuessFeedback feedback;
+  @override
+  bool get won => feedback.exact == 4;
+  @override
+  int get exactCount => feedback.exact;
+  @override
+  int get misplacedCount => feedback.existing - feedback.exact;
+}
+
+class _ColorAttempt extends _Attempt {
+  const _ColorAttempt(super.guess, this.feedback);
+  final ColorMatchFeedback feedback;
+  @override
+  bool get won => feedback.exactCount == 4;
+  @override
+  int get exactCount => feedback.exactCount;
+  @override
+  int get misplacedCount => feedback.presentCount;
+}
+
+// ------------------------------------------------------------------ widgets
+
 class _InstructionSection extends StatelessWidget {
   const _InstructionSection({
     required this.title,
@@ -685,7 +753,6 @@ class _InstructionSection extends StatelessWidget {
 
 class _FeedbackLegend extends StatelessWidget {
   const _FeedbackLegend({required this.colorMatch});
-
   final bool colorMatch;
 
   @override
@@ -765,6 +832,7 @@ class _DigitKey extends StatelessWidget {
   final double height;
   final VoidCallback onTapDown;
   final VoidCallback onTap;
+
   @override
   Widget build(BuildContext context) {
     return NrButton(
@@ -778,12 +846,6 @@ class _DigitKey extends StatelessWidget {
   }
 }
 
-class _Attempt {
-  const _Attempt(this.guess, this.feedback);
-  final String guess;
-  final GuessFeedback feedback;
-}
-
 class _AttemptRow extends StatelessWidget {
   const _AttemptRow({
     required this.attempt,
@@ -793,6 +855,7 @@ class _AttemptRow extends StatelessWidget {
   final _Attempt attempt;
   final FeedbackMode mode;
   final int number;
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -839,12 +902,12 @@ class _AttemptRow extends StatelessWidget {
                   ),
                   _Count(
                     color: const Color(0xFF2E9F78),
-                    value: attempt.feedback.exact,
+                    value: attempt.exactCount,
                   ),
                   const SizedBox(width: 8),
                   _Count(
                     color: const Color(0xFFEF7045),
-                    value: attempt.feedback.existing,
+                    value: attempt.exactCount + attempt.misplacedCount,
                   ),
                 ],
               ),
@@ -877,14 +940,9 @@ class _AttemptRow extends StatelessWidget {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: List.generate(4, (index) {
-                        final mark = attempt.feedback.marks[index];
-                        final tileMark = switch (mark) {
-                          'X' => NrMark.exact,
-                          'O' => NrMark.present,
-                          _ => NrMark.absent,
-                        };
+                        final mark = _markFor(index);
                         return NrFeedbackTile(
-                          mark: tileMark,
+                          mark: mark,
                           digit: attempt.guess[index],
                           size: 34,
                         );
@@ -896,12 +954,23 @@ class _AttemptRow extends StatelessWidget {
             ),
     );
   }
+
+  NrMark _markFor(int index) {
+    final attempt = this.attempt;
+    if (attempt is! _ColorAttempt) return NrMark.absent;
+    return switch (attempt.feedback.marks[index]) {
+      ColorMatchMark.exact => NrMark.exact,
+      ColorMatchMark.present => NrMark.present,
+      ColorMatchMark.absent => NrMark.absent,
+    };
+  }
 }
 
 class _Count extends StatelessWidget {
   const _Count({required this.color, required this.value});
   final Color color;
   final int value;
+
   @override
   Widget build(BuildContext context) => Container(
     width: 32,
@@ -926,6 +995,7 @@ class _Pill extends StatelessWidget {
   const _Pill({required this.icon, required this.text});
   final IconData icon;
   final String text;
+
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),

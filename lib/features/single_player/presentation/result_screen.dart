@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:numriddle/app/theme/numriddle_widgets.dart';
+import 'package:numriddle/core/theme/numriddle_widgets.dart';
 
 class ResultScreen extends StatefulWidget {
   const ResultScreen({

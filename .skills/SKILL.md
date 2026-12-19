@@ -1,284 +1,647 @@
+# SKILL.md — NumRiddle Flutter Engineering Standard
+
+> **Status:** MANDATORY. Every agent (human or AI) MUST follow this file exactly.
+> Deviation = implementation is rejected. If the skill does not cover a case,
+> STOP and ask before inventing a pattern.
+
 ---
-name: flutter-number-guessing-game
-description: Architecture playbook and exact game rules for NumRiddle, a Flutter 4-digit code-breaking game (digits 1-9, no repeats) with offline single-player (Logic Guess and Color Match, guest, no login) and online code-duel multiplayer (account required). Uses Riverpod, go_router, Dio and a layered feature-first structure with repositories. Covers the game logic spec (feedback engine, win/lose, rooms, duel flow), local-first storage, sync outbox, guest-to-account migration, server-authoritative multiplayer, realtime reconnect and testing. Use whenever the user is scaffolding, building, extending or reviewing this game, or any Flutter app combining Riverpod + go_router + Dio, guest mode, offline-first data or multiplayer. Trigger on "set up the project", "add multiplayer", "connect account", "save scores locally", "sync data", or "clean architecture for my Flutter game".
+
+## 1. Scope
+
+This project is a Flutter app called **NumRiddle** (a codebreaker puzzle game).
+It uses:
+
+- **Navigation:** `go_router`
+- **State management:** `riverpod` (with `riverpod_generator`)
+- **Networking:** `dio`
+- **Secure storage:** `flutter_secure_storage`
+- **Preferences:** `shared_preferences`
+- **Audio:** `audioplayers`
+- **Architecture:** Clean Architecture, layer-isolated, feature-first
+
+All work — new screens, features, fixes, refactors — MUST conform to this doc.
+
+**UI library note:** UI files import `package:material_ui/material_ui.dart`
+(this project's alias for Flutter Material). NEVER `import 'package:flutter/material.dart'`
+directly. `flutter/foundation.dart`, `flutter/services.dart`, and
+`flutter/widgets.dart` are imported directly only when needed for non-UI utilities.
+
 ---
 
-# Flutter Number-Guessing Game: Architecture Playbook
+## 2. Non-Negotiables (hard rules)
 
-You are building (or extending) NumRiddle, a Flutter game where a player cracks a hidden 4-digit code using feedback after every guess. It has two modes:
+1. Folder structure under `lib/` MUST match Section 3. No new top-level folders.
+2. **Dependency direction is one-way only:**
+   `presentation → application → domain ← data`
+   - `domain/` MUST NOT import `flutter`, `material_ui`, `dio`, `riverpod`, `go_router`, or anything from `data/` or `features/`.
+   - `data/` MUST NOT import `features/`.
+   - `presentation/` MUST NOT import `data/` directly (only `application/`, `domain/`, `core/`).
+3. All network calls MUST go through the shared `Dio` instance from
+   `core/network/dio_client.dart` (via `dioProvider`). Never instantiate `Dio()`
+   inside a feature.
+4. All navigation MUST use `go_router` via `context.go/push/...` or the
+   `routerProvider`. **NEVER** `Navigator.push` / `Navigator.of(context)` directly.
+5. All state MUST use Riverpod providers. **NEVER** `setState` for app state
+   (local ephemeral widget state like animation controllers is allowed).
+6. All errors surfaced to UI MUST be `AppException` subtypes. Never leak
+   `DioException` or raw stack traces into widgets.
+7. Domain entities MUST be immutable (`final` fields, `const` constructors where
+   possible, `copyWith`).
+8. Models (DTOs) MUST live in `data/models/` and MUST expose `toEntity()`.
+   Entities must NOT know about JSON.
+9. Repository interfaces live in `domain/repositories/`. Implementations live
+   in `data/repositories/`. Providers for implementations live next to the
+   implementation.
+10. Feature-scoped state lives in `features/<feature>/application/`.
+    Screens/widgets live in `features/<feature>/presentation/`.
+11. Shared UI must be extracted to `core/widgets/` (see Section 13). Duplicating
+    buttons, dialogs, or layout in a feature is auto-reject.
 
-- **Single-player**: works fully offline, no account. Data lives on the device under a local guest identity. Two feedback styles: **Logic Guess** (counts) and **Color Match** (per-digit colors).
-- **Multiplayer**: needs network and an account. A 2-player **code duel** in a room: each player sets a secret code for the opponent, then both race to crack the other's code. When a guest taps Multiplayer, they are asked to connect an account ("go live"). On connecting, their local data is migrated to the account.
+---
 
-The exact game rules are in **"Game logic spec"** below. It is the source of truth: if a reference file or template disagrees with it, follow the spec and fix the file. This playbook describes the game's logic and architecture only; it does not ship the game's UI or assets.
-
-The user already decided the stack. Do not substitute it:
-
-| Concern | Choice |
-|---|---|
-| State management | Riverpod (`flutter_riverpod`, with `riverpod_annotation` + `riverpod_generator`) |
-| Navigation | `go_router` |
-| HTTP | `dio` |
-| Local database | `drift` (SQLite) for game data and the sync outbox |
-| Secrets | `flutter_secure_storage` (tokens only) |
-| Light settings | `shared_preferences` (theme, sound, onboarding flags) |
-| Models | `freezed` + `json_serializable` |
-| Realtime (multiplayer) | `web_socket_channel`, with a Dio polling fallback behind the same interface |
-
-Never hardcode package versions from memory. Add packages with `flutter pub add` (see `assets/templates/pubspec_dependencies.md`) so the latest compatible versions resolve, then read the changelog for any major version you are not sure about (Riverpod 3, freezed 3 and drift all changed APIs recently).
-
-## Why this architecture (read once, then apply)
-
-These five ideas drive every decision. When a situation is not covered by the references, reason from them.
-
-1. **Local-first.** Every game result is written to the local database first, always, whether or not the user is logged in. The UI reads from the database, never from the network. This is what makes single-player instant and offline-proof, and it makes guest-to-account migration a matter of uploading rows that already exist.
-2. **Store events, derive stats.** Persist one row per finished game and compute wins, streaks, averages with queries. Never store running counters. Counters cannot be merged when a guest account meets an account that already has history; rows with unique IDs can be unioned safely.
-3. **Idempotent sync.** Every record gets a client-generated UUID at creation. Uploads go through an outbox and carry that ID, so retrying, resuming after a crash, or double-tapping "Connect" can never duplicate data.
-4. **Server-authoritative multiplayer.** In multiplayer, each player's secret code lives on the server and is never sent to the opponent's client (or echoed back in room data). The client sends guesses and renders the feedback the server computes. This is the only reliable anti-cheat, and it removes a whole class of state-sync bugs.
-5. **Strict layer boundaries.** Dependencies point inward: `presentation -> application -> domain <- data`. Domain is pure Dart. This keeps the game engine unit-testable in milliseconds and lets you swap Dio, Drift or the realtime transport without touching UI.
-
-## Game logic spec (source of truth, derived from the NumRiddle prototype)
-
-Everything here is pure rules. Implement it in `domain/` (Dart only, no Flutter) and unit-test it with the vectors at the end of this section.
-
-### 1. Code and input rules
-- A **code** is exactly 4 **distinct** digits from `1`-`9` (no `0`, no repeats). Keep it as a `String` (or value object) so it can never lose digits.
-- Generating a secret: take digits 1-9, shuffle, take 4, join. Use an injectable random source so tests are deterministic.
-- Guess input (custom on-screen keypad `1`-`9`, backspace, enter):
-  - Pressing a digit already in the current input is ignored (no repeats).
-  - Input stops accepting digits at length 4.
-  - Backspace removes the last digit; does nothing when empty.
-  - Enter does nothing until length is 4. Validation lives in the domain (`Guess.parse`), not in the widget.
-- Multiplayer codes follow the same rules, and the **server re-validates** them.
-
-### 2. Feedback engine (one pure function)
-Compute a per-position mark for each guess digit `i`:
-
-- `X` (exact): `guess[i] == secret[i]`
-- `O` (present): digit is in the secret, but not at position `i`
-- `-` (absent): digit is not in the secret
-
-Because digits never repeat, no multiset/duplicate-handling is needed. Return a value object `Feedback { marks: "O--X", exact, present }` where `exact = count of X` and `present = count of X + O` (every guess digit that exists anywhere in the secret, **including** the exact ones). The two single-player modes are only different views of the same result:
-
-| Mode | What the player sees |
-|---|---|
-| **Color Match** | The 4 marks per digit as colors: `X` green, `O` orange, `-` grey |
-| **Logic Guess** | Only two counts: green chip = `exact`, orange chip = `present` |
-
-Do not change the Logic Guess meaning: the original game's orange count includes digits that are also green (the in-app example: secret `4235`, guess `2185` gives green 1, orange 2, because both `2` and `5` exist in the secret). If a "misplaced only" number is ever wanted, derive it as `present - exact`; never replace the stored values.
-
-A guess is **solved** when `exact == 4` (marks `XXXX`).
-
-### 3. Single-player round
-- Config per mode (constants in one place):
-
-| Mode | Max attempts |
-|---|---|
-| Logic Guess | 10 |
-| Color Match | 8 |
-
-- State: `secret`, `guesses` (with feedback), `attempts`, `startedAt`, `status` (`inProgress | won | lost`).
-- Submitting a valid guess, in this order: increment `attempts` -> compute feedback -> **append the guess and its feedback to history** -> if solved, `won`; else if `attempts >= maxAttempts`, `lost`; else keep playing and clear the input.
-- Timer counts **up** from 0 and is shown as `mm:ss` (zero-padded). It starts when the round starts and stops on win or loss. Derive elapsed time from `startedAt` and an injectable clock (persist `startedAt` so a resumed game keeps counting); do not keep a mutable periodic counter or leak a timer/stream controller.
-- Header shows `attempts/maxAttempts` and the timer. Empty history shows "No Guesses Yet!".
-- End screens (same pattern in both modes): **Win** shows "Well Done!", "You Cracked The Code!", the code, `attempts taken / maxAttempts`, and time taken, with a celebration effect. **Loss** shows "Game Over", the code, that the max attempts were reached, and time taken. Both offer **Replay** (same mode, new secret) and **Home**, and replace the current route so the back stack is cleared and the player returns to the single-player flow.
-- Known prototype bug, do not copy: the final guess (the winning one or the last allowed one) was not added to history before navigating away. Always record it first, so it is persisted and counted.
-
-### 4. Multiplayer code duel
-**Status of the prototype (read first):** the existing project implements only the **room/lobby** part (create room, join by id, open-rooms list, player slots) over Socket.IO, plus an unfinished client-side match screen. It has **no** working competitive match loop and no server-authoritative resolution. The duel below is the intended design, taken from the prototype's How-To-Play text and its client events. Build the lobby exactly as described, and build the match loop as specified here. Do not describe the match loop as already existing.
-
-**User flow:** Multiplayer on the main menu -> Create Room or Join Room -> connect to the realtime server -> host sees the invite code and player slots -> a second player joins by room id.
-
-**Rooms (lobby)**
-- The Room holds: `roomId`, `host`, `guest`, `count`, `isPrivate`, and (server-side only) a password. Never serialize codes or the password to clients.
-- Room id: 6 characters from `A-Z0-9`, generated by the server and unique among live rooms.
-- Capacity 2 (host + guest). The host creates the room and sees: room id with a copy button, a public/private switch, and a players list ("1 / 2", guest slot shows "Waiting...").
-- Public rooms appear in an "open rooms" list; private rooms are joinable only by id **plus password** and never appear in the list. Anyone can look a room up by id (found / not found).
-- Only the host can start, and only when 2 players are present.
-
-**Match flow** (server owns the state machine)
-1. `lobby` -> host starts -> `settingCodes`.
-2. Each player submits a code **for the opponent to crack**. The server validates it (4 distinct digits 1-9) and stores it. When both are in, the server announces `codes_locked` and moves to `guessing`.
-3. `guessing`: both players guess **simultaneously** against the opponent's code. Each guess goes to the server, which computes feedback with the same engine and replies to the guesser only (`exact`, `present`, optionally the marks). The opponent may be told only a guess count, never the guess or feedback.
-4. First player whose guess is solved wins. The server decides by arrival order, ignores any guess after the match ended, and broadcasts `game_over { winnerId }` and (only now) may reveal both codes.
-5. Result: winner sees a win screen, the other a loss screen ("let your opponent solve their riddle first").
-
-Rules the prototype leaves open (use these defaults and state them in your summary): no attempt cap and no timer-based loss in multiplayer; a player disconnecting mid-match gets a reconnect grace period, after which the opponent wins by forfeit.
-
-**Wire events (names from the prototype)**: `create-room` / `room-created`, `search-room` / `room-found` / `room-not-found`, `open-rooms` / `list-open-rooms`, `join-room`, `submit_code`, `codes_locked`, `make_guess`, `guess_result { green, orange }`, `game_over { winnerId }`. The prototype mixes kebab-case and snake_case and its Node server only implements the lobby events; the in-game events exist only on its client. Pick one naming style, define the full contract in `references/networking-dio.md` / `references/multiplayer.md`, and map `green -> exact`, `orange -> present` at the data layer. The stack stays `web_socket_channel` with a `{type, payload}` JSON envelope behind a `RealtimeTransport` interface; if the existing backend is Socket.IO, implement that interface with `socket_io_client` instead of changing the domain.
-
-**Prototype flaws, do not copy**
-- It sent the whole `Room` object (including `hostCode`, `guestCode` and `password`) to clients. Send a public room DTO only (id, host/guest names, count, isPrivate); never codes, never passwords.
-- Hard-coded server IP. Use environment config.
-- Closing the app mid-lobby had no leave/cleanup. The server must remove players on disconnect and delete empty rooms.
-
-### 5. What gets stored (feeds the local-first rules below)
-One row per finished single-player game: `id` (UUID), `ownerId`, `mode` (`logic | color`), `secret`, `guesses` (compact list of the 4-digit guesses; they never start with 0 so integers are fine), `attempts`, `maxAttempts`, `durationSeconds`, `result` (`won | lost`), `startedAt`, `finishedAt`. Persist the in-progress game after every guess. Stats are derived with queries, per mode and overall: games played, wins, win rate, fewest attempts on a win, best time, average attempts on wins. (The prototype's statistics screen is an empty placeholder, so these are recommended, not copied.) Multiplayer results are server-owned and cached read-only.
-
-### 6. Test vectors for the engine (secret `4235`)
-
-| Guess | Marks | exact | present |
-|---|---|---|---|
-| `2185` | `O--X` | 1 | 2 |
-| `4235` | `XXXX` | 4 | 4 |
-| `4321` | `XOO-` | 1 | 3 |
-| `5324` | `OOOO` | 0 | 4 |
-| `1678` | `----` | 0 | 0 |
-
-Second secret `4821`, guess `4287`: marks `XOO-`, exact 1, present 3 (the digit `7` is absent). Use this pair too, but note that an earlier draft of the game docs claimed `XXO-` and "exact 2, present 4" for it; that was wrong (position 2 holds `2` but the secret has `8` there), so the engine must **not** be tuned to match it.
-
-Also test: duplicate digit in input is ignored, enter with fewer than 4 digits is a no-op, the final attempt is recorded, a win on the last allowed attempt counts as a win, and both attempt limits (10 and 8).
-
-### 7. Invariants (keep stable when changing the game)
-- Each round creates a 4-digit secret from digits 1-9 with no repeats, stored as a string.
-- Duplicate digits are never allowed inside a guess, and a guess is accepted only at exactly 4 digits.
-- `attempts` is incremented before the guess is evaluated.
-- Win or loss is resolved by the active mode's rules; the timer stops when the round ends.
-- Guess history is append-only, in order, and never silently overwritten.
-- Multiplayer stays a room/lobby feature until the match loop in section 4 is actually implemented and tested.
-
-## Workflow
-
-Work in phases. Finish and verify each phase before starting the next, because later phases assume the earlier ones are solid. Read the listed reference file at the start of each phase, not all upfront.
-
-| Phase | Goal | Read first |
-|---|---|---|
-| 0 | Confirm assumptions with the user, create the project, add dependencies | `assets/templates/pubspec_dependencies.md` |
-| 1 | Scaffold folders, core layer, error handling, DB, router shell | `references/architecture.md` |
-| 2 | Game domain + pure engine + tests (implement "Game logic spec" sections 1-3 and 6) | `references/domain-and-game-engine.md` |
-| 3 | Single-player feature end to end (offline), both Logic Guess and Color Match | `references/riverpod-patterns.md`, `references/routing.md` |
-| 4 | Local persistence, profile/stats/history | `references/offline-first-data.md` |
-| 5 | Dio client, auth, token refresh | `references/networking-dio.md` |
-| 6 | Guest-to-account migration + sync outbox | `references/offline-first-data.md` (migration section) |
-| 7 | Multiplayer: gating, lobby, code-duel match (spec section 4) | `references/multiplayer.md` |
-| 8 | Hardening: tests, lints, layer check, performance pass | `references/testing-and-quality.md` |
-
-`references/build-order.md` has acceptance criteria for each phase. Use it as your checklist and report progress against it.
-
-### Phase 0: confirm assumptions, do not interrogate
-
-If the user has not specified a backend, do not block. State your assumptions in one short list and proceed using the API contract in `references/networking-dio.md` (it is a contract the backend should implement). Ask only about things that change architecture materially and are not stated:
-
-- Multiplayer mode (default assumption: the **code duel** from the Game logic spec: each player sets a code for the opponent, both race, first to crack wins. A shared-hidden-number race is only an optional variant if the user asks for it)
-- Auth methods (default: email + password, with Google/Apple pluggable behind an `AuthRepository`)
-- Target platforms (default: Android + iOS; web needs different secure-storage and drift setup)
-
-If the project already exists, read its `pubspec.yaml` and `lib/` tree first and adapt this structure to it instead of rewriting. Migrate incrementally, one feature at a time.
-
-### Phase 1: scaffold
-
-Run the scaffold script from the project root, then fill files from the templates:
-
-```bash
-bash <skill-path>/scripts/scaffold.sh <flutter-project-root>
-```
-
-It creates the full `lib/` tree (see below) with `.gitkeep` files. Then copy and adapt templates from `assets/templates/` rather than writing boilerplate from scratch: they encode the interceptor ordering, single-flight token refresh, router redirect logic and outbox pattern that are easy to get subtly wrong.
-
-## Folder structure (feature-first, layered inside each feature)
+## 3. Canonical Folder Structure
 
 ```
 lib/
-├── main.dart                      # runApp(ProviderScope(...)) only
-├── bootstrap.dart                 # async init: db, prefs, secure store, overrides
-├── app/
-│   ├── app.dart                   # MaterialApp.router
-│   ├── router/                    # app_router.dart, routes.dart, router_refresh.dart
-│   └── theme/
-├── core/                          # cross-cutting infrastructure, no feature logic
+├── main.dart                               # bootstrap: dotenv, ProviderScope
+├── app.dart                                # MaterialApp.router + theme
+├── core/
+│   ├── audio/
+│   │   └── game_audio.dart
 │   ├── constants/
-│   ├── error/                     # failure.dart (sealed), result.dart
-│   ├── network/                   # dio_client.dart, interceptors/, connectivity_provider.dart, api_endpoints.dart
-│   ├── storage/                   # app_database.dart, tables/, secure_store.dart, prefs_store.dart
-│   ├── utils/                     # clock.dart, id_generator.dart, logger.dart
-│   └── widgets/                   # shared dumb widgets
-├── shared/
-│   └── domain/                    # types used by several features (GuessHint, GameConfig, PlayerIdentity)
+│   │   └── app_env.dart
+│   ├── error/
+│   │   ├── app_exception.dart              # sealed hierarchy
+│   │   └── error_handler.dart              # mapDioError
+│   ├── network/
+│   │   ├── api_endpoints.dart
+│   │   ├── debug_http_log_interceptor.dart
+│   │   └── dio_client.dart                 # dioProvider lives here
+│   ├── router/
+│   │   ├── app_router.dart                 # routerProvider
+│   │   └── route_names.dart
+│   ├── theme/
+│   │   ├── app_theme.dart                  # buildAppTheme(brightness)
+│   │   ├── numriddle_colors.dart           # NumRiddleColors extension
+│   │   ├── numriddle_typography.dart       # GoogleFonts helpers
+│   │   ├── numriddle_nav.dart              # NrBottomBar + NrNavIcon painter
+│   │   └── numriddle_widgets.dart          # NrMascot, NrFeedbackTile, NrButton, …
+│   └── widgets/
+│       ├── async_value_widget.dart
+│       ├── buttons/
+│       │   ├── nr_pressable_button.dart
+│       │   └── nr_primary_button.dart
+│       ├── dialogs/
+│       │   └── nr_confirmation_dialog.dart
+│       ├── error_snackbar.dart
+│       └── error_view.dart
+│
+├── domain/
+│   ├── entities/
+│   │   ├── feedback_mode.dart
+│   │   ├── game_record.dart
+│   │   ├── match_room.dart
+│   │   ├── profile.dart
+│   │   ├── session.dart
+│   │   └── settings_preferences.dart
+│   ├── services/
+│   │   └── guess_engine.dart               # pure scoring logic
+│   └── repositories/
+│       ├── auth_repository.dart
+│       ├── match_repository.dart
+│       ├── profile_repository.dart
+│       ├── settings_repository.dart
+│       └── sync_repository.dart
+│
+├── data/
+│   ├── datasources/
+│   │   ├── auth_local_datasource.dart
+│   │   ├── auth_remote_datasource.dart
+│   │   ├── auth_social_datasource.dart
+│   │   ├── match_remote_datasource.dart
+│   │   ├── profile_remote_datasource.dart
+│   │   ├── settings_local_datasource.dart
+│   │   └── sync_remote_datasource.dart
+│   ├── models/
+│   │   ├── session_model.dart
+│   │   ├── match_room_model.dart
+│   │   ├── profile_model.dart
+│   │   └── game_record_model.dart
+│   └── repositories/
+│       ├── auth_repository_impl.dart
+│       ├── match_repository_impl.dart
+│       ├── profile_repository_impl.dart
+│       ├── settings_repository_impl.dart
+│       └── sync_repository_impl.dart
+│
 └── features/
-    ├── auth/                      # login, register, session, "connect account" flow
-    ├── single_player/             # offline game
-    ├── multiplayer/               # lobby, matchmaking, live match
-    ├── profile/                   # stats and history (derived from local rows)
-    ├── leaderboard/               # remote read, cached
+    ├── auth/
+    │   ├── application/
+    │   │   └── session_controller.dart
+    │   └── presentation/
+    │       └── screens/
+    │           ├── splash_screen.dart
+    │           └── login_screen.dart
+    ├── home/
+    │   └── presentation/
+    │       └── screens/
+    │           └── home_screen.dart
+    ├── how_to_play/
+    │   └── presentation/
+    │       └── screens/
+    │           └── how_to_play_screen.dart
+    ├── multiplayer/
+    │   └── presentation/
+    │       └── screens/
+    │           ├── multiplayer_screen.dart
+    │           └── duel_screen.dart
+    ├── profile/
+    │   ├── application/
+    │   │   ├── records_controller.dart
+    │   │   └── sync_controller.dart
+    │   └── presentation/
+    │       └── screens/
+    │           ├── profile_screen.dart
+    │           └── statistics_dashboard.dart
     ├── settings/
-    └── sync/                      # outbox, sync service, guest migration
-        ├── presentation/          # screens, widgets, controllers (Notifiers)
-        ├── application/           # services / use cases that orchestrate repositories
-        ├── domain/                # entities, repository interfaces, pure rules
-        └── data/                  # repository impls, data sources (local + remote), DTOs, mappers
+    │   ├── application/
+    │   │   └── settings_controller.dart
+    │   └── presentation/
+    │       └── screens/
+    │           └── settings_screen.dart
+    └── single_player/
+        └── presentation/
+            └── screens/
+                ├── game_screen.dart
+                └── result_screen.dart
 ```
 
-What lives in each layer, in one line each:
+**Rules**
 
-- **presentation**: widgets, screens, and the Riverpod `Notifier`s that hold UI state and call services. No business rules, no Dio, no Drift.
-- **application**: services and use cases that coordinate several repositories ("finish game: save locally, enqueue for sync, update stats"). Plain Dart classes receiving repository interfaces through constructors.
-- **domain**: entities, value objects, repository **interfaces** (abstract classes), and pure logic like the guess engine. Zero imports of Flutter, Dio, Drift or Riverpod.
-- **data**: repository **implementations**, local data sources (Drift DAOs), remote data sources (Dio), DTOs and mappers DTO <-> entity. This is the only layer that knows JSON or SQL.
+- `features/` is **UI + orchestration only**. Business rules belong in `domain/`
+  or shared services.
+- If two features need the same entity/repository, it goes in `domain/` +
+  `data/` (shared), not duplicated in a feature.
+- If a repository is only used by one feature, it MAY live in
+  `data/repositories/` still — but its interface MUST remain in
+  `domain/repositories/`.
+- **Forbidden:** `features/<x>/domain/` and `features/<x>/data/` subtrees. All
+  domain + data code lives in the top-level `domain/` and `data/` trees,
+  regardless of how many features consume it.
 
-Details, examples and the dependency table are in `references/architecture.md`.
+---
 
-## Rules that apply everywhere
+## 4. Layer Contracts
 
-### Riverpod
-- Providers are the dependency-injection container. Wire concrete repositories to interfaces in one place per feature (`data/<feature>_providers.dart`), so tests override a single provider.
-- Use `Notifier` / `AsyncNotifier` (via `@riverpod`). Do not use legacy `StateNotifierProvider` or `StateProvider` in new code.
-- `ref.watch` in `build` and provider bodies; `ref.read` only inside callbacks and event handlers; `ref.listen` for side effects (navigation, snackbars).
-- Use `ref.watch(provider.select(...))` for fine-grained rebuilds on hot widgets such as the guess input and attempt counter.
-- Auto-dispose is the default; use `keepAlive` only for session-scoped state (auth session, database, Dio client, connectivity).
-- Never hold `BuildContext` or `WidgetRef` in application or domain code.
-- Full patterns: `references/riverpod-patterns.md`.
+### 4.1 `domain/`
 
-### go_router
-- One `GoRouter` provider that rebuilds redirect decisions when auth/bootstrap state changes, through a `refreshListenable` bridge. Do not recreate the router on state change, because that resets navigation stacks.
-- Guests may go anywhere except multiplayer routes. A guest opening `/multiplayer/**` is redirected to `/connect-account?returnTo=<original>`, and after a successful connect and migration returns there.
-- All paths are constants in `routes.dart`. No string literals in widgets.
-- Full patterns: `references/routing.md`.
+- Pure Dart. **Zero** Flutter / Dio / Riverpod / go_router imports.
+- **Entities** — immutable, no JSON, no `fromJson`/`toJson`.
+- **Services** — pure Dart (e.g., guess scoring). No side effects, no I/O.
+- **Repositories** — abstract classes only. Methods return `Future<T>` or
+  `Stream<T>`. Throw `AppException` subtypes.
 
-### Dio
-- Exactly one configured `Dio` instance per base URL, created by a provider, never `Dio()` inline in a repository.
-- Interceptor order matters: request-id/headers, auth, retry, logging (debug only). Token refresh is single-flight so ten parallel 401s trigger one refresh.
-- Map every `DioException` to a sealed `Failure` inside the data layer. Upper layers never see `DioException`.
-- Cancel in-flight requests when the provider that started them is disposed.
-- Full patterns and the API contract: `references/networking-dio.md`.
+```dart
+// domain/entities/game_record.dart
+class GameRecord {
+  const GameRecord({
+    required this.clientId,
+    required this.mode,
+    required this.attempts,
+    required this.solved,
+    required this.finishedAt,
+  });
+  final String clientId;
+  final FeedbackMode mode;
+  final int attempts;
+  final bool solved;
+  final DateTime finishedAt;
 
-### Data handling and performance
-- One database row per game (fields in spec section 5); guesses stored as a compact integer list column, not one row per guess.
-- Persist in-progress single-player games so an app kill resumes them (a single `UPDATE` per guess is cheap).
-- Watch queries (`Stream`) feed providers, so UI updates when the database changes. Do not copy database results into separate in-memory caches.
-- Paginate history with keyset pagination; index the columns you filter or sort by.
-- Never call the network per guess in single-player. Sync in batches on: authentication success, app resume, connectivity restored, and after a finished game when authenticated.
-- Multiplayer data is server-owned. Cache recent matches for offline viewing, but do not enqueue them in the outbox.
-- Full details: `references/offline-first-data.md`.
+  GameRecord copyWith({int? attempts, bool? solved, DateTime? finishedAt}) =>
+      GameRecord(
+        clientId: clientId,
+        mode: mode,
+        attempts: attempts ?? this.attempts,
+        solved: solved ?? this.solved,
+        finishedAt: finishedAt ?? this.finishedAt,
+      );
+}
 
-## Guest-to-account flow (summary)
+// domain/repositories/auth_repository.dart
+abstract class AuthRepository {
+  Future<Session> signInWithProvider({
+    required String provider,
+    required String token,
+  });
+  Future<Session> signInAsGuest();
+  Future<void> linkIdentity({
+    required String provider,
+    required String token,
+  });
+  Future<Session?> currentSession();
+  Future<void> signOut();
+}
+```
 
-1. First launch: generate `guestId` (UUID) and persist it. All local rows have `ownerId = guestId`.
-2. Guest taps Multiplayer: router redirects to Connect Account with `returnTo`.
-3. User authenticates. `AccountLinkCoordinator` runs a **resumable** migration: upload profile, push unsynced games in batches with idempotency keys, receive canonical state, then re-own local rows (`ownerId = accountId`) in one transaction, then pull remote history and merge by ID.
-4. Migration progress is persisted, so a crash or lost connection resumes instead of restarting.
-5. Router sends the user to the original multiplayer destination.
-6. On sign-out: wipe account-scoped cache and tokens, create a **new** `guestId`. Previously linked data stays on the server.
+### 4.2 `data/`
 
-Step-by-step, with conflict rules and edge cases: `references/offline-first-data.md`. Working skeleton: `assets/templates/guest_migration_service.dart`.
+- Owns JSON, Dio, secure storage, local DB, preferences.
+- **Models** — DTOs with `fromJson`, `toJson`, `toEntity()`. Never referenced
+  by UI.
+- **Datasources** — one per remote/local source. Take `Dio` or a storage client
+  via constructor injection.
+- **Repositories** — implement the `domain` interface. Catch `DioException` and
+  map via `error_handler.dart` → `AppException`. Expose their own `Provider`
+  next to the implementation.
 
-## Output and communication expectations
+```dart
+// data/models/session_model.dart
+class SessionModel {
+  const SessionModel({
+    required this.accessToken,
+    required this.refreshToken,
+    required this.accessExpiresAt,
+    required this.userId,
+    this.deviceId,
+  });
 
-- After each phase, run `dart format .`, `dart analyze`, `dart run build_runner build --delete-conflicting-outputs` (when annotations changed), `flutter test`, and `bash <skill-path>/scripts/check_layers.sh`. Fix everything before moving on.
-- Prefer small, reviewable commits per phase. Do not generate the whole app in one pass.
-- When you must deviate from this playbook, say why in one or two sentences in your summary.
-- When you finish, summarize: what exists, how to run it, what the backend must provide, and what is deliberately left out.
+  factory SessionModel.fromJson(Map<String, dynamic> json) => SessionModel(
+        accessToken: json['accessToken'] as String,
+        refreshToken: json['refreshToken'] as String,
+        accessExpiresAt: DateTime.parse(json['accessExpiresAt'] as String),
+        userId: json['userId'] as String,
+        deviceId: json['deviceId'] as String?,
+      );
 
-## Anti-patterns to refuse or fix on sight
+  Map<String, dynamic> toJson() => {
+        'accessToken': accessToken,
+        'refreshToken': refreshToken,
+        'accessExpiresAt': accessExpiresAt.toIso8601String(),
+        'userId': userId,
+        'deviceId': deviceId,
+      };
 
-- `presentation` importing from `data` (go through application/domain and providers).
-- `Dio` or `Drift` types leaking above the data layer.
-- Business logic inside widgets or inside `build`.
-- Storing wins/losses as counters.
-- Sending any secret code (or room passwords) to a client in multiplayer, including inside "room" payloads.
-- Optimistic UI for multiplayer guess results (show a pending state; the server decides).
-- Computing feedback in widgets, or implementing Logic Guess and Color Match as two separate engines (one engine, two views).
-- Treating "orange" as "misplaced only" in Logic Guess, or dropping the final guess from history.
-- Allowing `0` or repeated digits in a code or guess.
-- Writing tokens to `shared_preferences`.
-- Recreating `GoRouter` or `Dio` inside `build`.
-- Migrating guest data with a single non-resumable, non-idempotent request.
+  Session toEntity() => Session(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
+        accessExpiresAt: accessExpiresAt,
+        userId: userId,
+        deviceId: deviceId,
+      );
+
+  final String accessToken;
+  final String refreshToken;
+  final DateTime accessExpiresAt;
+  final String userId;
+  final String? deviceId;
+}
+
+// data/datasources/auth_remote_datasource.dart
+class AuthRemoteDataSource {
+  AuthRemoteDataSource(this._dio);
+  final Dio _dio;
+
+  Future<SessionModel> signInWithProvider({
+    required String provider,
+    required String token,
+    required String clientDeviceId,
+    required String platform,
+  }) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      ApiEndpoints.providerSession,
+      data: {
+        'provider': provider,
+        'token': token,
+        'clientDeviceId': clientDeviceId,
+        'platform': platform,
+      },
+    );
+    return SessionModel.fromJson(res.data!);
+  }
+}
+
+// data/repositories/auth_repository_impl.dart
+class AuthRepositoryImpl implements AuthRepository {
+  AuthRepositoryImpl(this._remote, this._local);
+  final AuthRemoteDataSource _remote;
+  final AuthLocalDataSource _local;
+
+  @override
+  Future<Session> signInWithProvider({
+    required String provider,
+    required String token,
+  }) async {
+    try {
+      final deviceId = await _local.deviceId();
+      final session = await _remote.signInWithProvider(
+        provider: provider,
+        token: token,
+        clientDeviceId: deviceId,
+        platform: _platform,
+      );
+      await _local.store(session);
+      return session.toEntity();
+    } on DioException catch (e) {
+      throw mapDioError(e);
+    }
+  }
+  // ...
+}
+
+final authRepositoryProvider = Provider<AuthRepository>(
+  (ref) => AuthRepositoryImpl(
+    AuthRemoteDataSource(ref.watch(dioProvider)),
+    AuthLocalDataSource(),
+  ),
+);
+```
+
+### 4.3 `features/<feature>/application/`
+
+- Riverpod controllers (prefer `AsyncNotifier` / `Notifier`).
+- Orchestrates one or more repositories.
+- No `BuildContext`, no widgets, no `import 'package:material_ui/material_ui.dart'`.
+
+```dart
+// features/auth/application/session_controller.dart
+@riverpod
+class SessionController extends _$SessionController {
+  @override
+  FutureOr<SessionState> build() async {
+    final prefs = await SharedPreferences.getInstance();
+    return SessionState(
+      entryChoice: prefs.getString(_entryChoiceKey),
+      legacyAccount: prefs.getBool(_googleLinkedKey) == true,
+    );
+  }
+
+  Future<void> signInAsGuest() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_entryChoiceKey, 'guest');
+    await prefs.setBool(_googleLinkedKey, false);
+    ref.invalidateSelf();
+  }
+}
+```
+
+### 4.4 `features/<feature>/presentation/`
+
+- **Screens** are files directly under `presentation/` (`presentation/<name>_screen.dart`).
+  No `screens/` subfolder.
+- **Feature-local widgets** go under `presentation/widgets/` — only create this
+  folder if the feature actually has widgets used by more than one of its
+  screens. Single-screen widgets stay as private `_` classes in the screen file.
+- Screens watch providers via `ref.watch`. Widgets receive data via constructor.
+- Never call `ref.read(...).someMethod()` from `build()` — use callbacks /
+  `onPressed`.
+- All async UI MUST render via `AsyncValueWidget` (see Section 7).
+- Screens **never** accept navigation callbacks. Use `context.go`/`context.push`
+  directly (see Section 5).
+- Screens expose `static const routeName` matching `RouteNames`.
+
+---
+
+## 5. Navigation — `go_router`
+
+- Single `GoRouter` built in `core/router/app_router.dart`, exposed via
+  `routerProvider`.
+- Route paths/names ONLY as constants in `core/router/route_names.dart`.
+- Shell route: `StatefulShellRoute.indexedStack` with four branches
+  (`play`, `how-to-play`, `settings`, `profile`).
+- Guards (auth redirect, onboarding) live in the router `redirect`. Do not
+  duplicate guard logic in screens.
+- Pass arguments via typed params or `state.extra` — never stringly-typed maps.
+
+```dart
+// core/router/route_names.dart
+abstract final class RouteNames {
+  static const splash = 'splash';
+  static const splashPath = '/splash';
+  static const login = 'login';
+  static const loginPath = '/login';
+  static const play = 'play';
+  static const playPath = '/';
+  static const howToPlay = 'how-to-play';
+  static const howToPlayPath = '/how-to-play';
+  static const settings = 'settings';
+  static const settingsPath = '/settings';
+  static const profile = 'profile';
+  static const profilePath = '/profile';
+  static const game = 'game';
+  static const gamePath = '/game/:mode';
+  static String gamePathFor(String mode) => '/game/$mode';
+  static const result = 'result';
+  static const resultPath = '/result';
+  static const multiplayer = 'multiplayer';
+  static const multiplayerPath = '/multiplayer';
+  static const duel = 'duel';
+  static const duelPath = '/duel/:matchId';
+  static String duelPathFor(
+    String matchId, {
+    required int seat,
+    String? roomCode,
+  }) {
+    final q = {'seat': '$seat', if (roomCode != null) 'roomCode': roomCode};
+    return Uri(path: '/duel/$matchId', queryParameters: q).toString();
+  }
+}
+```
+
+Usage in UI:
+
+```dart
+context.go(RouteNames.settingsPath);
+context.pushNamed(RouteNames.login);
+```
+
+---
+
+## 6. Networking — `dio`
+
+- One `Dio` instance via `dioProvider` in `core/network/dio_client.dart`.
+- Interceptors: auth token injector, logging, error mapper — registered once.
+- Endpoints as `static const` in `ApiEndpoints`. No inline string URLs in
+  datasources.
+- Timeouts, base URL, headers from env/config — never hardcoded in features.
+- **Forbidden:** `http` package, raw `HttpClient`, or `Dio()` inside a feature.
+
+---
+
+## 7. Error Handling
+
+- `AppException` subtypes (sealed): `NetworkException`, `ConfigurationException`,
+  `AuthException`, `ForbiddenException`, `NotFoundException`, `ConflictException`,
+  `ValidationException`, `ServerException`, `UnknownException`. All extend the
+  sealed base `AppException` with `message` (via `code`) + optional `details`.
+- `error_handler.dart` exposes:
+  ```dart
+  AppException mapDioError(DioException e);
+  ```
+- Repositories catch `DioException` → throw `AppException`. Controllers expose
+  `AsyncValue` — no throwing from controllers into widgets.
+- Widgets render errors through `ErrorView` inside `AsyncValueWidget`:
+
+```dart
+// core/widgets/async_value_widget.dart
+class AsyncValueWidget<T> extends StatelessWidget {
+  const AsyncValueWidget({
+    required this.value,
+    required this.data,
+    this.loading,
+    this.error,
+    super.key,
+  });
+
+  final AsyncValue<T> value;
+  final Widget Function(T) data;
+  final Widget? loading;
+  final Widget Function(Object, StackTrace)? error;
+
+  @override
+  Widget build(BuildContext context) => value.when(
+        data: data,
+        loading: () =>
+            loading ?? const Center(child: CircularProgressIndicator()),
+        error: (e, st) => (error ?? (e, _) => ErrorView(message: '$e'))(e, st),
+      );
+}
+```
+
+---
+
+## 8. Riverpod Conventions
+
+- Use `flutter_riverpod` + `riverpod_annotation` (`@riverpod`) for new code;
+  codegen output committed.
+- Providers:
+  - `Provider` — stateless DI (repositories, services, Dio).
+  - `FutureProvider` / `StreamProvider` — read-only async data.
+  - `AsyncNotifier` / `Notifier` — mutable state with actions.
+  - `autoDispose` by default for feature-scoped controllers.
+- Provider files live next to what they provide:
+  - `dioProvider` → `core/network/dio_client.dart`
+  - `routerProvider` → `core/router/app_router.dart`
+  - `gameAudioProvider` → `core/audio/game_audio.dart`
+  - repository impl provider → `data/repositories/*_impl.dart`
+  - controller → `features/<feature>/application/*_controller.dart`
+- `ref.watch` in `build`. `ref.read` inside callbacks only.
+- Never `ProviderScope.containerOf` unless inside a non-widget class, and only
+  when justified.
+
+---
+
+## 9. Naming
+
+| Kind | Pattern | Example |
+|---|---|---|
+| Entity | `PascalCase` | `GameRecord` |
+| Model (DTO) | `<Entity>Model` | `GameRecordModel` |
+| Repository interface | `<Domain>Repository` | `AuthRepository` |
+| Repository impl | `<Domain>RepositoryImpl` | `AuthRepositoryImpl` |
+| Datasource | `<Domain><Remote\|Local\|Social>DataSource` | `AuthRemoteDataSource` |
+| Controller | `<Feature>Controller` | `SessionController` |
+| Provider | `<thing>Provider` | `authRepositoryProvider` |
+| Screen | `<Feature>Screen` | `LoginScreen` |
+| Route const | `RouteNames.<name>` / `<name>Path` | `RouteNames.loginPath` |
+| Shared widget | `Nr<PascalCase>` | `NrPressableButton` |
+| Feature-local widget | `_<PascalCase>` (private) | `_ModeCard` |
+| File | `snake_case.dart` | `auth_repository_impl.dart` |
+
+Shared widgets use the `Nr` prefix (NumRiddle). Feature-local widgets use `_`
+(private) unless they are re-exported for tests.
+
+---
+
+## 10. Code Style
+
+- `flutter analyze` MUST pass with zero warnings.
+- `dart format` before hand-off.
+- Prefer `const` constructors everywhere possible.
+- Private members `_underscore`. Public APIs documented with `///` when
+  non-obvious.
+- No `print()` — use `debugPrint` or a logger (wired through `core`).
+- No `dynamic` in public signatures.
+- No `late` on fields that are set in `initState` unless truly necessary.
+- No business logic in widgets.
+
+---
+
+## 11. Adding a New Feature — Checklist
+
+Before writing code, an agent MUST confirm each item:
+
+1. Feature name chosen (snake_case folder under `features/`).
+2. Entities + repository interface added under `domain/`.
+3. Model + datasource + repository impl + provider added under `data/`.
+4. Controller(s) added under `features/<name>/application/`.
+5. Screen(s) added under `features/<name>/presentation/`.
+6. Route(s) registered in `app_router.dart` + `route_names.dart`.
+7. Widgets extracted to `presentation/widgets/` **only** if reused across
+   multiple screens in the feature; extracted to `core/widgets/` if reused
+   across features. Single-screen helpers stay as private `_` classes in the
+   screen file.
+8. Errors flow through `AppException` → `AsyncValue` → `AsyncValueWidget`.
+9. No direct `Dio()`, no `Navigator.*`, no `setState` for app state.
+10. `flutter analyze` clean; imports respect dependency direction.
+
+---
+
+## 12. Forbidden Patterns (auto-reject)
+
+- ❌ `Navigator.of(context).push(...)` / `Navigator.push(...)`
+- ❌ `Dio()` instantiated outside `core/network/`
+- ❌ `http` package usage
+- ❌ `setState` for app state
+- ❌ `jsonDecode` inside widgets or controllers
+- ❌ `domain/` importing Flutter / Dio / Riverpod / go_router
+- ❌ Entities with `fromJson`/`toJson`
+- ❌ Repository implementations returning `DioException`
+- ❌ Hardcoded URLs outside `api_endpoints.dart`
+- ❌ Provider files placed arbitrarily (must follow Section 8)
+- ❌ New top-level folders under `lib/`
+- ❌ Copy-pasted entities across features
+- ❌ `features/<x>/domain/` or `features/<x>/data/` (must live in top-level trees)
+- ❌ `import 'package:flutter/material.dart'` (use `material_ui` alias)
+- ❌ Screen constructors with navigation callbacks (`onStart`, `onProfile`, …)
+- ❌ Re-implementing buttons, dialogs, or press animations in a feature
+
+---
+
+## 13. Shared Component Index
+
+Agents MUST use these instead of inlining new ones. Adding a new shared widget
+requires an entry here.
+
+| Need | Use | Location |
+|---|---|---|
+| 3D pressable button (any color, icon, loading) | `NrPressableButton` | `core/widgets/buttons/nr_pressable_button.dart` |
+| Primary gradient CTA | `NrPrimaryButton` | `core/widgets/buttons/nr_primary_button.dart` |
+| Confirmation dialog | `NrConfirmationDialog` | `core/widgets/dialogs/nr_confirmation_dialog.dart` |
+| AsyncValue rendering | `AsyncValueWidget<T>` | `core/widgets/async_value_widget.dart` |
+| Error view | `ErrorView` | `core/widgets/error_view.dart` |
+| Snackbars | `showMessageSnackBar`, `showErrorSnackBar` | `core/widgets/error_snackbar.dart` |
+| Mascot | `NrMascot` (`NrPose.wave`, `think`, `run`) | `core/theme/numriddle_widgets.dart` |
+| Feedback tile | `NrFeedbackTile` (`NrMark.exact`, `present`, `absent`, `empty`) | `core/theme/numriddle_widgets.dart` |
+| Bottom nav bar | `NrBottomBar` + `nrDefaultDestinations` | `core/theme/numriddle_nav.dart` |
+| Design tokens | `NumRiddleColors` (Theme extension) | `core/theme/numriddle_colors.dart` |
+| App theme builder | `buildAppTheme(Brightness)` | `core/theme/app_theme.dart` |
+| Audio service | `GameAudio`, `gameAudioProvider`, `GameSound` enum | `core/audio/game_audio.dart` |
+
+Feature-local widgets live under `features/<feature>/presentation/widgets/`
+and take plain data + callbacks only.
+
+---
+
+## 14. When in Doubt
+
+If a requirement is not covered here:
+
+1. STOP.
+2. Ask for clarification or propose an addition to this SKILL.md.
+3. Only after approval, implement.
+
+**Do not improvise architecture.**
+
+---
+
+_End of SKILL.md_
