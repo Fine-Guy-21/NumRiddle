@@ -31,6 +31,26 @@ class MatchRemoteDataSource {
     return Map<String, dynamic>.from(res.data!);
   });
 
+  Future<void> leaveMatch({
+    required String accessToken,
+    required String matchId,
+  }) => guardDio(() async {
+    await _dio.post<Map<String, dynamic>>(
+      ApiEndpoints.leaveMatch(matchId),
+      options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
+    );
+  });
+
+  Future<void> rematch({
+    required String accessToken,
+    required String matchId,
+  }) => guardDio(() async {
+    await _dio.post<Map<String, dynamic>>(
+      ApiEndpoints.rematch(matchId),
+      options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
+    );
+  });
+
   Future<WebSocketChannel> connectMatch({
     required String accessToken,
     required String matchId,

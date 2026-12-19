@@ -22,10 +22,17 @@ import 'package:numriddle/features/single_player/presentation/game_screen.dart';
 import 'package:numriddle/features/multiplayer/presentation/multiplayer_screen.dart';
 import 'package:numriddle/features/multiplayer/presentation/duel_screen.dart';
 import 'package:numriddle/domain/entities/feedback_mode.dart';
+import 'package:numriddle/domain/entities/session_state.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
+  final refresh = ValueNotifier<int>(0);
+  ref.listen<SessionState>(
+    sessionControllerProvider,
+    (_, _) => refresh.value++,
+  );
   final router = GoRouter(
     initialLocation: RouteNames.splashPath,
+    refreshListenable: refresh,
     redirect: (context, state) {
       final session = ref.read(sessionControllerProvider);
       final loc = state.matchedLocation;
@@ -126,7 +133,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
-  ref.onDispose(router.dispose);
+  ref.onDispose(() {
+    refresh.dispose();
+    router.dispose();
+  });
   return router;
 });
 

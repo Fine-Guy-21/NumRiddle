@@ -13,4 +13,8 @@ abstract final class ApiEndpoints {
 
   static String realtimeTicket(String matchId) =>
       '$matches/$matchId/realtime-ticket';
+
+  static String leaveMatch(String matchId) => '$matches/$matchId/leave';
+
+  static String rematch(String matchId) => '$matches/$matchId/rematch';
 }

@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import 'package:numriddle/core/network/debug_http_log_interceptor.dart';
 import 'package:numriddle/core/router/route_names.dart';
 import 'package:numriddle/core/theme/numriddle_widgets.dart';
+import 'package:numriddle/core/widgets/dialogs/nr_confirmation_dialog.dart';
 import 'package:numriddle/core/widgets/error_snackbar.dart';
 import 'package:numriddle/data/repositories/auth_repository_impl.dart';
 import 'package:numriddle/data/repositories/match_repository_impl.dart';
@@ -72,15 +73,28 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
   bool _connected = false;
   bool _sendingSecret = false;
   bool _sendingGuess = false;
+  bool _timeoutRequestPending = false;
+  bool _opponentLeft = false;
+  bool _allowPop = false;
+  bool _leaveDialogOpen = false;
+  bool _leaving = false;
+  bool _rematching = false;
   int _secondsRemaining = 0;
+  late int _seat;
+  String? _myName;
+  String? _opponentName;
+  bool _historyMine = true;
   final List<Map<String, dynamic>> _guesses = [];
 
   @override
   void initState() {
     super.initState();
+    _seat = widget.seat;
     WidgetsBinding.instance.addObserver(this);
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(_updateCountdown);
+      if (!mounted) return;
+      setState(_updateCountdown);
+      _maybeExpireTurn();
     });
     unawaited(_connect(notifyFailure: true));
   }
@@ -150,6 +164,7 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
   void _scheduleReconnect() {
     if (!mounted || _reconnect?.isActive == true) return;
     setState(() => _connected = false);
+    _timeoutRequestPending = false;
     _reconnectAttempts++;
     final seconds = (1 << (_reconnectAttempts - 1)).clamp(1, 30);
     _reconnect = Timer(Duration(seconds: seconds), () {
@@ -185,8 +200,24 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
           final event = decoded['event'];
           if (event is Map<String, dynamic>) _applyEvent(event);
         case 'error':
+          if (decoded['code'] == 'turn_expired') break;
           if (mounted) {
             showMessageSnackBar(context, _messageFor(decoded['code']));
+          }
+        case 'turn_timeout_result':
+          if (decoded['result'] == 'not_expired') {
+            final remainingMs = (decoded['remainingMs'] as num?)?.toInt();
+            if (remainingMs != null && mounted) {
+              setState(() {
+                _nextGuessAt = DateTime.now().add(
+                  Duration(milliseconds: remainingMs),
+                );
+                _updateCountdown();
+                _timeoutRequestPending = false;
+              });
+            } else {
+              _timeoutRequestPending = false;
+            }
           }
         case 'connected':
           if (mounted) setState(() => _connected = true);
@@ -208,7 +239,10 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
 
     setState(() {
       switch (type) {
+        case 'ROOM_CREATED':
+          _captureName(payload);
         case 'PLAYER_JOINED':
+          _captureName(payload);
           _status = MatchStatus.settingSecrets;
         case 'SECRET_SET':
           _readyCount = (payload['readyCount'] as num?)?.toInt() ?? _readyCount;
@@ -226,19 +260,109 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
           _nextGuessAt = DateTime.tryParse(
             payload['nextGuessAt'] as String? ?? '',
           );
+          _timeoutRequestPending = false;
+        case 'TURN_TIMED_OUT':
+          _currentTurnUserId = payload['nextTurnUserId'] as String?;
+          _nextGuessAt = DateTime.tryParse(
+            payload['nextGuessAt'] as String? ?? '',
+          );
+          _timeoutRequestPending = false;
         case 'MATCH_FINISHED':
           _status = MatchStatus.finished;
           _winnerUserId = payload['winnerUserId'] as String?;
           _outcome = payload['outcome'] as String?;
           _nextGuessAt = null;
+          _timeoutRequestPending = false;
+        case 'PLAYER_LEFT':
+          if (payload['userId'] != _userId) {
+            _opponentLeft = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                showMessageSnackBar(context, 'Your opponent left the room.');
+              }
+            });
+          }
+        case 'HOST_CHANGED':
+          if (payload['hostUserId'] == _userId) {
+            _seat = (payload['seat'] as num?)?.toInt() ?? 0;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                showMessageSnackBar(context, 'You are now the host.');
+              }
+            });
+          }
+        case 'REMATCH_STARTED':
+          _resetForRematchState();
+        case 'ROOM_DISCARDED':
+          if (payload['userId'] != _userId) {
+            _status = MatchStatus.cancelled;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                showMessageSnackBar(
+                  context,
+                  'The host left, so the room was discarded.',
+                );
+                _allowPop = true;
+                if (context.canPop()) {
+                  context.pop();
+                } else {
+                  context.go(RouteNames.multiplayerPath);
+                }
+              }
+            });
+          }
       }
       _updateCountdown();
     });
+    _maybeExpireTurn();
+  }
+
+  void _captureName(Map<String, dynamic> payload) {
+    final userId = payload['userId'];
+    final name = payload['displayName'];
+    if (userId is! String || name is! String) return;
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    if (userId == _userId) {
+      _myName = trimmed;
+    } else {
+      _opponentName = trimmed;
+    }
+  }
+
+  void _resetForRematchState() {
+    _status = MatchStatus.settingSecrets;
+    _guesses.clear();
+    _ownSecretSet = false;
+    _readyCount = 0;
+    _winnerUserId = null;
+    _outcome = null;
+    _currentTurnUserId = null;
+    _nextGuessAt = null;
+    _opponentLeft = false;
+    _timeoutRequestPending = false;
+    _secondsRemaining = 0;
+    _historyMine = true;
+    _secretController.clear();
+    _guessController.clear();
   }
 
   void _updateCountdown() {
-    final delay = _nextGuessAt?.difference(DateTime.now()).inSeconds ?? 0;
-    _secondsRemaining = delay > 0 ? delay : 0;
+    final milliseconds =
+        _nextGuessAt?.difference(DateTime.now()).inMilliseconds ?? 0;
+    _secondsRemaining = milliseconds > 0 ? (milliseconds / 1000).ceil() : 0;
+  }
+
+  void _maybeExpireTurn() {
+    if (_status != MatchStatus.live ||
+        _nextGuessAt == null ||
+        _secondsRemaining > 0 ||
+        !_connected ||
+        _timeoutRequestPending) {
+      return;
+    }
+    _timeoutRequestPending = true;
+    _sendSocketMessage({'type': 'turn_timeout'});
   }
 
   // ------------------------------------------------------------ derived
@@ -248,7 +372,7 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
   bool get _canGuess =>
       _status == MatchStatus.live &&
       _isMyTurn &&
-      _secondsRemaining == 0 &&
+      _secondsRemaining > 0 &&
       _ownAttempts < 10;
 
   // -------------------------------------------------------------- sends
@@ -259,6 +383,20 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
     _send({'type': 'set_secret', 'secret': secret});
     _secretController.clear();
     setState(() => _sendingSecret = false);
+  }
+
+  void _addSecretDigit(int digit) {
+    final secret = _secretController.text;
+    if (secret.length >= 4 || secret.contains('$digit')) return;
+    setState(() => _secretController.text = '$secret$digit');
+  }
+
+  void _removeSecretDigit() {
+    final secret = _secretController.text;
+    if (secret.isEmpty) return;
+    setState(
+      () => _secretController.text = secret.substring(0, secret.length - 1),
+    );
   }
 
   Future<void> _submitGuess() async {
@@ -301,7 +439,7 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
       code.split('').toSet().length == 4;
 
   String _messageFor(Object? code) => switch (code) {
-    'turn_delay' => 'Wait until the 20-second turn interval ends.',
+    'turn_expired' => 'Time ran out. The turn has passed.',
     'not_your_turn' => 'It is the other player’s turn.',
     'secret_already_set' => 'Your secret is already locked in.',
     'secret_selection_closed' => 'Secret selection has ended.',
@@ -310,25 +448,122 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
     _ => 'The match could not accept that action. Reconnecting may help.',
   };
 
+  // -------------------------------------------------------------- leave
+  Future<void> _startRematch() async {
+    if (_rematching || _leaving || !mounted) return;
+    setState(() => _rematching = true);
+    try {
+      await ref.read(matchRepositoryProvider).rematch(widget.matchId);
+      if (!mounted) return;
+      setState(_resetForRematchState);
+    } on Object catch (error) {
+      if (mounted) showErrorSnackBar(context, error);
+    } finally {
+      if (mounted) setState(() => _rematching = false);
+    }
+  }
+
+  Future<void> _confirmLeave() async {
+    if (_leaveDialogOpen || _allowPop || _leaving || !mounted) return;
+    final isHost = _seat == 0;
+    final hasOpponent = _status != MatchStatus.waiting;
+    final String body;
+    final String confirmLabel;
+    if (isHost && !hasOpponent) {
+      body =
+          'You are the host. Leaving now will discard this room and its '
+          'invite code will stop working.';
+      confirmLabel = 'Leave & discard';
+    } else if (isHost) {
+      body =
+          'You are the host. Your opponent will be promoted to host and the '
+          'room will stay open.';
+      confirmLabel = 'Leave room';
+    } else if (_status == MatchStatus.finished) {
+      body = 'Return to the lobby.';
+      confirmLabel = 'Leave room';
+    } else {
+      body =
+          'If you leave now, you will not be able to rejoin this duel. The '
+          'host will stay in the room.';
+      confirmLabel = 'Leave room';
+    }
+
+    _leaveDialogOpen = true;
+    try {
+      final shouldLeave = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        barrierColor: const Color(0x99171A18),
+        builder: (_) => NrConfirmationDialog(
+          title: 'Leave room?',
+          content: Text(
+            body,
+            textAlign: TextAlign.center,
+            style: GoogleFonts.nunito(
+              fontSize: 13.5,
+              height: 1.3,
+              fontWeight: FontWeight.w700,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          confirmLabel: confirmLabel,
+          cancelLabel: 'Stay here',
+          confirmIcon: Icons.logout_outlined,
+          mascotLabel: 'NumRiddle mascot waving goodbye',
+        ),
+      );
+      if (shouldLeave != true || !mounted) return;
+      setState(() => _leaving = true);
+      try {
+        await ref.read(matchRepositoryProvider).leaveMatch(widget.matchId);
+      } on Object catch (error) {
+        if (mounted) {
+          showErrorSnackBar(context, error);
+          setState(() => _leaving = false);
+        }
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _allowPop = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go(RouteNames.multiplayerPath);
+        }
+      });
+    } finally {
+      _leaveDialogOpen = false;
+    }
+  }
+
   // -------------------------------------------------------------- build
   @override
   Widget build(BuildContext context) {
     // final colors = Theme.of(context).colorScheme;
-    return Scaffold(
-      body: Stack(
-        children: [
-          const Positioned.fill(
-            child: CustomPaint(painter: _DuelDotsPainter()),
-          ),
-          SafeArea(
-            child: Column(
-              children: [
-                _topBar(context),
-                Expanded(child: _content(context)),
-              ],
+    return PopScope<void>(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_confirmLeave());
+      },
+      child: Scaffold(
+        body: Stack(
+          children: [
+            const Positioned.fill(
+              child: CustomPaint(painter: _DuelDotsPainter()),
             ),
-          ),
-        ],
+            SafeArea(
+              child: Column(
+                children: [
+                  _topBar(context),
+                  Expanded(child: _content(context)),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -346,7 +581,7 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
             variant: NrButtonVariant.secondary,
             expand: false,
             height: 44,
-            onPressed: () => context.pop(),
+            onPressed: _leaving ? null : () => unawaited(_confirmLeave()),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -369,6 +604,34 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
   Widget _content(BuildContext context) => ListView(
     padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
     children: [
+      if (_opponentLeft)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: _loss.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: _loss, width: 1.5),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.person_off_rounded, color: _loss, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Your opponent left the room.',
+                    style: GoogleFonts.nunito(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       if (widget.roomCode != null && _status == MatchStatus.waiting)
         Padding(
           padding: const EdgeInsets.only(bottom: 18),
@@ -385,27 +648,45 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
           style: _eyebrow(Theme.of(context).colorScheme.onSurfaceVariant),
         ),
         const SizedBox(height: 8),
-        if (_guesses.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              'Guesses appear here as they are submitted.',
-              style: GoogleFonts.nunito(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          )
-        else
-          ..._guesses.reversed.map((guess) => _guessRow(context, guess)),
+        _HistoryTabs(
+          mineLabel: _myName ?? 'You',
+          opponentLabel: _opponentName ?? 'Opponent',
+          mineSelected: _historyMine,
+          onSelect: (mine) => setState(() => _historyMine = mine),
+        ),
+        const SizedBox(height: 10),
+        ..._filteredGuesses(context),
       ],
     ],
   );
 
+  List<Widget> _filteredGuesses(BuildContext context) {
+    final filtered = _guesses
+        .where((guess) => (guess['userId'] == _userId) == _historyMine)
+        .toList();
+    if (filtered.isEmpty) {
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Text(
+            _historyMine
+                ? 'Your guesses will appear here.'
+                : 'Opponent guesses will appear here.',
+            style: GoogleFonts.nunito(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ];
+    }
+    return filtered.reversed.map((guess) => _guessRow(context, guess)).toList();
+  }
+
   // ------------------------------------------------------- state panels
   Widget _waitingPanel(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final isHost = widget.seat == 0;
+    final isHost = _seat == 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -518,28 +799,76 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
             height: 1.4,
           ),
         ),
-        const SizedBox(height: 18),
-        TextField(
-          controller: _secretController,
-          keyboardType: TextInputType.number,
-          inputFormatters: _digits,
-          maxLength: 4,
-          textAlign: TextAlign.center,
-          style: GoogleFonts.fredoka(
-            fontSize: 32,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 8,
-          ),
-          decoration: InputDecoration(
-            hintText: '1234',
-            counterText: '',
-            hintStyle: GoogleFonts.fredoka(
-              fontSize: 32,
-              letterSpacing: 8,
-              color: colors.onSurfaceVariant.withValues(alpha: 0.35),
+        const SizedBox(height: 14),
+        Container(
+          height: 62,
+          alignment: Alignment.center,
+          decoration: _cardDecoration(context),
+          child: Text(
+            _secretController.text.split('').join('  ').padRight(10, '·'),
+            textAlign: TextAlign.center,
+            style: GoogleFonts.fredoka(
+              fontSize: 30,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 4,
+              color: colors.onSurface,
             ),
           ),
-          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 8),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: 9,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            mainAxisSpacing: 7,
+            crossAxisSpacing: 8,
+            mainAxisExtent: 52,
+          ),
+          itemBuilder: (context, index) {
+            final digit = index + 1;
+            final disabled =
+                _secretController.text.length == 4 ||
+                _secretController.text.contains('$digit');
+            return NrButton(
+              label: '$digit',
+              mono: true,
+              variant: NrButtonVariant.secondary,
+              height: 48,
+              onPressed: disabled ? null : () => _addSecretDigit(digit),
+            );
+          },
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            SizedBox(
+              width: 88,
+              child: NrButton(
+                label: '',
+                semanticLabel: 'Backspace',
+                icon: Icons.backspace_outlined,
+                variant: NrButtonVariant.secondary,
+                height: 48,
+                onPressed: _secretController.text.isEmpty
+                    ? null
+                    : _removeSecretDigit,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Choose four different digits',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.nunito(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         NrButton(
@@ -595,12 +924,8 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
                   children: [
                     Text(
                       _isMyTurn
-                          ? _secondsRemaining > 0
-                                ? 'Your turn in ${_secondsRemaining}s'
-                                : 'Your turn'
-                          : _secondsRemaining > 0
-                          ? 'Opponent’s turn in ${_secondsRemaining}s'
-                          : 'Opponent’s turn',
+                          ? 'Your turn · ${_secondsRemaining}s left'
+                          : 'Opponent’s turn · ${_secondsRemaining}s left',
                       style: GoogleFonts.fredoka(
                         fontSize: 20,
                         fontWeight: FontWeight.w700,
@@ -608,13 +933,30 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
                       ),
                     ),
                     Text(
-                      'A 20-second pause follows every guess.',
+                      'Guess any time during your 30s turn. When time runs '
+                      'out, the turn passes automatically.',
                       style: GoogleFonts.nunito(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: colors.onSurfaceVariant,
                       ),
                     ),
+                    if (_secondsRemaining > 0) ...[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: (_secondsRemaining / 30).clamp(0.0, 1.0),
+                          minHeight: 5,
+                          backgroundColor: colors.outline.withValues(
+                            alpha: 0.3,
+                          ),
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            _isMyTurn ? _win : _orange,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -681,6 +1023,10 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
         : 'Opponent won';
     final subtitle = isDraw
         ? 'Both players used all 10 guesses.'
+        : _outcome == 'TIMEOUT'
+        ? iWon
+              ? 'Your opponent ran out of time.'
+              : 'You ran out of time.'
         : iWon
         ? 'You cracked the code first.'
         : 'They cracked your code first.';
@@ -720,10 +1066,21 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
         ),
         const SizedBox(height: 22),
         NrButton(
+          label: _rematching ? 'Opening the room…' : 'Back to room',
+          icon: Icons.refresh_rounded,
+          variant: NrButtonVariant.success,
+          onPressed: _rematching || _leaving
+              ? null
+              : () => unawaited(_startRematch()),
+        ),
+        const SizedBox(height: 10),
+        NrButton(
           label: 'Back to lobby',
           icon: Icons.arrow_back_rounded,
-          variant: NrButtonVariant.primary,
-          onPressed: () => context.pop(),
+          variant: NrButtonVariant.secondary,
+          onPressed: _leaving || _rematching
+              ? null
+              : () => unawaited(_confirmLeave()),
         ),
       ],
     );
@@ -786,6 +1143,103 @@ class _DuelScreenState extends ConsumerState<DuelScreen>
 }
 
 // ------------------------------------------------------------ components
+class _HistoryTabs extends StatelessWidget {
+  const _HistoryTabs({
+    required this.mineLabel,
+    required this.opponentLabel,
+    required this.mineSelected,
+    required this.onSelect,
+  });
+
+  final String mineLabel;
+  final String opponentLabel;
+  final bool mineSelected;
+  final ValueChanged<bool> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.outline, width: 1.5),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _HistoryTab(
+              label: mineLabel,
+              selected: mineSelected,
+              color: _win,
+              onTap: () => onSelect(true),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: _HistoryTab(
+              label: opponentLabel,
+              selected: !mineSelected,
+              color: _orange,
+              onTap: () => onSelect(false),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HistoryTab extends StatelessWidget {
+  const _HistoryTab({
+    required this.label,
+    required this.selected,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          height: 40,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: selected ? color : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.nunito(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w900,
+              color: selected ? Colors.white : colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ConnectionBadge extends StatelessWidget {
   const _ConnectionBadge({required this.connected});
   final bool connected;

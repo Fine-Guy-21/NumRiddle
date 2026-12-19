@@ -643,8 +643,8 @@ class _InfoNote extends StatelessWidget {
         const SizedBox(width: 8),
         Expanded(
           child: Text(
-            'Duels run in Logic Guess mode. Turn-based, 20-second interval '
-            'between guesses, first to crack the opponent’s code wins.',
+            'Duels run in Logic Guess mode. Each player gets 30 seconds per '
+            'turn, and the turn passes automatically when time runs out.',
             style: GoogleFonts.nunito(
               fontSize: 12,
               height: 1.4,

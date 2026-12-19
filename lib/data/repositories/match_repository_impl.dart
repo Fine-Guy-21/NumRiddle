@@ -32,6 +32,20 @@ class MatchRepositoryImpl implements MatchRepository {
   }
 
   @override
+  Future<void> leaveMatch(String matchId) async {
+    await _sessionManager.authorized(
+      (token) => _remote.leaveMatch(accessToken: token, matchId: matchId),
+    );
+  }
+
+  @override
+  Future<void> rematch(String matchId) async {
+    await _sessionManager.authorized(
+      (token) => _remote.rematch(accessToken: token, matchId: matchId),
+    );
+  }
+
+  @override
   Future<MatchConnection> connectMatch(String matchId) async {
     final channel = await _sessionManager.authorized(
       (token) => _remote.connectMatch(accessToken: token, matchId: matchId),

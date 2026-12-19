@@ -164,7 +164,17 @@ class HomeScreen extends ConsumerWidget {
               onTap: () => _startGame(context, FeedbackMode.colorMatch),
             ),
             const SizedBox(height: 14),
-            _ComingSoonCard(onTap: () => _openMultiplayer(context, ref)),
+            _ModeCard(
+              key: const ValueKey('mode_multiplayer'),
+              title: 'Play with friends',
+              detail: 'Create a room or join a friend.',
+              attempts: '2 players',
+              clueType: 'online duel',
+              icon: Icons.people_alt_rounded,
+              color: const Color(0xFF8052E5),
+              onTapDown: () => _menuFeedback(context, ref),
+              onTap: () => _openMultiplayer(context, ref),
+            ),
           ],
         ),
       ],
@@ -302,7 +312,7 @@ class _ModeCard extends StatelessWidget {
         onTapDown: onTapDown == null ? null : (_) => onTapDown!.call(),
         onTap: onTap,
         child: Container(
-          height: 128,
+          constraints: const BoxConstraints(minHeight: 128),
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: dark ? colors.surfaceContainerHighest : Colors.white,
@@ -448,93 +458,6 @@ class _InfoPill extends StatelessWidget {
           color: colors.onSurfaceVariant,
           fontSize: 11,
           fontWeight: FontWeight.w800,
-        ),
-      ),
-    );
-  }
-}
-
-class _ComingSoonCard extends StatelessWidget {
-  const _ComingSoonCard({required this.onTap});
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(24),
-      child: Container(
-        height: 92,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        decoration: BoxDecoration(
-          color: dark
-              ? colors.surfaceContainerHighest
-              : const Color(0xFFF6F0FC),
-          border: Border.all(
-            color: dark ? colors.outline : const Color(0xFFE2D9EE),
-            width: 2,
-          ),
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                color: const Color(0xFF8052E5),
-                borderRadius: BorderRadius.circular(17),
-              ),
-              child: const Icon(Icons.people_alt_rounded, color: Colors.white),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Code duel',
-                    style: GoogleFonts.fredoka(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: colors.onSurface,
-                    ),
-                  ),
-                  Text(
-                    'Race to crack their secret',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.nunito(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: dark ? colors.surface : const Color(0xFFE8DDFB),
-                borderRadius: BorderRadius.circular(22),
-              ),
-              child: Text(
-                'PLAY',
-                style: GoogleFonts.nunito(
-                  color: dark
-                      ? const Color(0xFFA98BFF)
-                      : const Color(0xFF8052E5),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-          ],
         ),
       ),
     );
